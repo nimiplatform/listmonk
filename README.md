@@ -1,47 +1,30 @@
-<a href="https://zerodha.tech"><img src="https://zerodha.tech/static/images/github-badge.svg" align="right" /></a>
+# listmonk (Nimi App)
 
-[![listmonk-logo](https://user-images.githubusercontent.com/547147/231084896-835dba66-2dfe-497c-ba0f-787564c0819e.png)](https://listmonk.app)
+Local-first Newsletter & Subscriber Studio adapted from [knadh/listmonk](https://github.com/knadh/listmonk) for the Nimi App ecosystem (`managed-web` + `web`).
 
-listmonk is a standalone, self-hosted, newsletter and mailing list manager. It is fast, feature-rich, and packed into a single binary. It uses a PostgreSQL database as its data store.
+## Upstream Provenance
 
-[![listmonk-dashboard](https://github.com/user-attachments/assets/689b5fbb-dd25-4956-a36f-e3226a65f9c4)](https://listmonk.app)
+- **Upstream Repository**: https://github.com/knadh/listmonk
+- **Baseline Commit**: `1c53af7`
+- **License**: GNU Affero General Public License v3.0 (`LICENSE`)
+- **Adaptation Scope**: Pruned upstream Go/PostgreSQL server stack and Alpine/Buefy SSR templates into a clean, local-first React 18 + TypeScript + Vite 6 + Tailwind v4 studio persisted in browser `localStorage`, preserving listmonk's minimalist publishing workflow, `#0055d4` visual identity, template variables, and adding on-demand Nimi AI editing (`editor` slot) plus passive cross-app `integration.provide` (`io.github.nimiplatform.listmonk.campaigns.v1`).
 
-Visit [listmonk.app](https://listmonk.app) for more info. Check out the [**live demo**](https://demo.listmonk.app).
+## Features
 
-## Installation
+- **Dashboard**: Subscriber growth KPIs, active lists breakdown, sent/scheduled/draft campaign counts, weighted open/click rates, SVG analytics charts, and recent campaign status table.
+- **Campaign Composer & Studio**: Full CRUD for Draft, Scheduled, and Sent campaigns with Subject, Preview Text, Target Lists, Template Picker, Markdown/HTML split-pane editor with XSS-safe sandboxed `<iframe sandbox="">` live preview (Desktop/Mobile toggle & live subscriber merge-tag interpolation), test-send preview simulation, and **Export Ready HTML** / **Export EML** (RFC 5322 MIME multipart/alternative).
+- **Subscribers, Lists & Templates**: CRUD for Public/Private lists (Single/Double opt-in), searchable/filterable subscribers table (`Subscribed`, `Unsubscribed`, `Bounced`) with validated custom JSON attributes, RFC-4180 CSV import & export, and customizable email templates library.
+- **On-Demand Nimi AI (`editor` slot)**: Slide-over AI Newsletter Editor drawer with `<nimi-model-pill slot-id="editor" />`, 1-click issue drafting from bullet outlines, 5 A/B subject + preview variants with 1-click apply, and draft tone/clarity refinement.
+- **Cross-App Integration (`integration.provide`)**: Passively registers `io.github.nimiplatform.listmonk.campaigns.v1` (`campaigns.list_drafts`, `effect: 'read'`, `retryPolicy: 'none'`, `supportsCancel: false`).
 
-### Docker
+## Development Scripts
 
-The latest image is available on DockerHub at [`listmonk/listmonk:latest`](https://hub.docker.com/r/listmonk/listmonk/tags?page=1&ordering=last_updated&name=latest).
-Download and use the sample [docker-compose.yml](https://github.com/knadh/listmonk/blob/master/docker-compose.yml).
-
-
-```shell
-# Download the compose file to the current directory.
-curl -LO https://github.com/knadh/listmonk/raw/master/docker-compose.yml
-
-# Run the services in the background.
-docker compose up -d
+```bash
+pnpm install
+pnpm run sync
+pnpm run test
+pnpm run build
+pnpm run build:web
+pnpm run check
+pnpm run pack
 ```
-Visit `http://localhost:9000`
-
-See [installation docs](https://listmonk.app/docs/installation)
-
-__________________
-
-### Binary
-- Download the [latest release](https://github.com/knadh/listmonk/releases) and extract the listmonk binary.
-- `./listmonk --new-config` to generate config.toml. Edit it.
-- `./listmonk --install` to setup the Postgres DB (or `--upgrade` to upgrade an existing DB. Upgrades are idempotent and running them multiple times have no side effects).
-- Run `./listmonk` and visit `http://localhost:9000`
-
-See [installation docs](https://listmonk.app/docs/installation)
-__________________
-
-
-## Developers
-listmonk is free and open source software licensed under AGPLv3. If you are interested in contributing, refer to the [developer setup](https://listmonk.app/docs/developer-setup). The backend is written in Go and the frontend is Vue with Buefy for UI. 
-
-
-## License
-listmonk is licensed under the AGPL v3 license.

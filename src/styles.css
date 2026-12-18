@@ -1,0 +1,179 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: light dark;
+  --lm-body: #f9f9f9;
+  --lm-card: #ffffff;
+  --lm-faint: #f4f5f7;
+  --lm-muted: #f1f2f5;
+  --lm-hover: #f3f4f6;
+  --lm-fg: #09090b;
+  --lm-fg-secondary: #3f3f46;
+  --lm-fg-muted: #71717a;
+  --lm-border: #e4e4e7;
+  --lm-border-strong: #d4d4d8;
+  --lm-primary: #0055d4;
+  --lm-primary-hover: #0044ad;
+  --lm-primary-soft: #e8f0fe;
+  --lm-primary-fg: #ffffff;
+  --lm-green: #07795c;
+  --lm-green-bg: #ddf4ec;
+  --lm-amber: #8f5a04;
+  --lm-amber-bg: #fdf0da;
+  --lm-red: #bd3325;
+  --lm-red-bg: #fdeae6;
+  --lm-blue: #1a5fd4;
+  --lm-blue-bg: #e4ecfe;
+  --lm-violet: #6b4fd6;
+  --lm-violet-bg: #efeafe;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    --lm-body: #0a0b0d;
+    --lm-card: #14161a;
+    --lm-faint: #191b20;
+    --lm-muted: #1e2128;
+    --lm-hover: #22262e;
+    --lm-fg: #f7f8f8;
+    --lm-fg-secondary: #d4d7de;
+    --lm-fg-muted: #8a8f98;
+    --lm-border: #2a2e37;
+    --lm-border-strong: #3a3f4b;
+    --lm-primary: #4f8ce6;
+    --lm-primary-hover: #6aa0f0;
+    --lm-primary-soft: rgba(79, 140, 230, 0.16);
+    --lm-primary-fg: #081224;
+    --lm-green: #52c290;
+    --lm-green-bg: rgba(82, 194, 144, 0.14);
+    --lm-amber: #e6b95c;
+    --lm-amber-bg: rgba(230, 185, 92, 0.14);
+    --lm-red: #f2686e;
+    --lm-red-bg: rgba(242, 104, 110, 0.15);
+    --lm-blue: #5eabfa;
+    --lm-blue-bg: rgba(94, 171, 250, 0.15);
+    --lm-violet: #b3a4fb;
+    --lm-violet-bg: rgba(179, 164, 251, 0.15);
+  }
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --lm-body: #0a0b0d;
+  --lm-card: #14161a;
+  --lm-faint: #191b20;
+  --lm-muted: #1e2128;
+  --lm-hover: #22262e;
+  --lm-fg: #f7f8f8;
+  --lm-fg-secondary: #d4d7de;
+  --lm-fg-muted: #8a8f98;
+  --lm-border: #2a2e37;
+  --lm-border-strong: #3a3f4b;
+  --lm-primary: #4f8ce6;
+  --lm-primary-hover: #6aa0f0;
+  --lm-primary-soft: rgba(79, 140, 230, 0.16);
+  --lm-primary-fg: #081224;
+  --lm-green: #52c290;
+  --lm-green-bg: rgba(82, 194, 144, 0.14);
+  --lm-amber: #e6b95c;
+  --lm-amber-bg: rgba(230, 185, 92, 0.14);
+  --lm-red: #f2686e;
+  --lm-red-bg: rgba(242, 104, 110, 0.15);
+  --lm-blue: #5eabfa;
+  --lm-blue-bg: rgba(94, 171, 250, 0.15);
+  --lm-violet: #b3a4fb;
+  --lm-violet-bg: rgba(179, 164, 251, 0.15);
+}
+
+:root[data-theme='light'] {
+  color-scheme: light;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  background-color: var(--lm-body);
+  color: var(--lm-fg);
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+.lm-card {
+  background-color: var(--lm-card);
+  border: 1px solid var(--lm-border);
+  border-radius: 10px;
+}
+
+.lm-input {
+  background-color: var(--lm-card);
+  color: var(--lm-fg);
+  border: 1px solid var(--lm-border-strong);
+  border-radius: 7px;
+  padding: 0.45rem 0.7rem;
+  font-size: 0.875rem;
+  outline: none;
+  transition: border-color 120ms ease, box-shadow 120ms ease;
+}
+
+.lm-input:focus {
+  border-color: var(--lm-primary);
+  box-shadow: 0 0 0 2px var(--lm-primary-soft);
+}
+
+.lm-btn-primary {
+  background-color: var(--lm-primary);
+  color: var(--lm-primary-fg);
+  border: 1px solid transparent;
+  border-radius: 7px;
+  font-weight: 600;
+  font-size: 0.85rem;
+  cursor: pointer;
+  transition: background-color 120ms ease, opacity 120ms ease;
+}
+
+.lm-btn-primary:hover:not(:disabled) {
+  background-color: var(--lm-primary-hover);
+}
+
+.lm-btn-primary:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.lm-btn-secondary {
+  background-color: var(--lm-card);
+  color: var(--lm-fg);
+  border: 1px solid var(--lm-border-strong);
+  border-radius: 7px;
+  font-weight: 500;
+  font-size: 0.85rem;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.lm-btn-secondary:hover:not(:disabled) {
+  background-color: var(--lm-hover);
+}
+
+.lm-btn-secondary:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.lm-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.15rem 0.55rem;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  font-weight: 600;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}

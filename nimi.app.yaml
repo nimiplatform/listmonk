@@ -1,0 +1,79 @@
+schema_version: 2
+manifest_role: submitted-input
+profile: standalone
+app_id: io.github.nimiplatform.listmonk
+public_slug: listmonk
+carriers:
+  - managed-web
+  - web
+routing_mode: spa
+surface_tone: auto
+access_mode: guest-preview
+locales:
+  en:
+    display_name: listmonk
+    summary: Local-first newsletter and subscriber studio with growth KPIs, Markdown/HTML split-pane composer, sandboxed live email preview, HTML/EML export, CSV subscriber import/export, templates, on-demand Nimi AI Newsletter Editor, and cross-app drafts integration.
+  zh:
+    display_name: listmonk 邮件通讯工作室
+    summary: 本地优先的邮件通讯与订阅者工作室，支持增长看板、Markdown/HTML 分屏编辑与沙箱预览、HTML/EML 导出、CSV 导入导出、模板库、按需 Nimi AI 编辑优化及跨应用草稿接口。
+app_access:
+  - runtime.consume
+  - integration.provide
+ai_slots:
+  - slot_id: editor
+    capability_contract: text.generate
+    label: AI Newsletter Editor & Subject-Line Optimizer
+    description: Drafts full Markdown newsletter issues from bullet outlines, generates 5 A/B subject line and preview text variants, and refines tone and clarity of existing campaign drafts.
+    required: true
+remote_access:
+  mode: direct
+storage_policy:
+  kind: nimi-mediated-default
+build:
+  output_dir: dist/renderer
+  build_command: pnpm run build
+  test_command: pnpm run test:app
+  targets:
+    desktop-universal:
+      payload_path: dist/renderer
+      runtime_entry: payload/index.html
+      build_command: pnpm run build
+    web:
+      payload_path: dist-web
+      runtime_entry: payload/index.html
+      build_command: pnpm run build:web
+local_development:
+  electron:
+    renderer_origin: http://127.0.0.1:4460
+  web:
+    command: pnpm run dev:web
+    local_port: 4460
+safety_profile:
+  intended_audience: general
+  content_descriptors: []
+  ai:
+    direct_interaction: true
+    interaction_notice: present
+    risk_features: []
+    subject_notice: not-applicable
+    outputs:
+      - modality: text
+        exposure: exportable
+        publication_control: not-applicable
+        in_product_notice: present
+        export_visible_marking: absent
+        machine_readable_marking: absent
+  data_practices:
+    publisher_direct_external_network: false
+    telemetry: []
+    third_party_account: none
+    user_content_sharing: none
+    commercial_features: []
+    sensitive_data_categories:
+      - contacts
+  high_impact_decision_uses: []
+metadata:
+  icon: assets/icon.png
+  author: Kailash Nadh and listmonk contributors; Nimi adaptation contributors
+  homepage_url: https://github.com/nimiplatform/listmonk
+  support_url: https://github.com/nimiplatform/listmonk/issues
