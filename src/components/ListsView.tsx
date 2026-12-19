@@ -1,337 +1,157 @@
-import { Edit3, Globe, Lock, Plus, Trash2, Users, X } from 'lucide-react';
-import { useMemo, useState } from 'react';
-import { computeListSubscriberCounts } from '../listmonk/analytics';
-import type {
-  ListOptin,
-  ListType,
-  Subscriber,
-  SubscriberList,
-} from '../listmonk/types';
+import React, { useMemo, useState } from 'react';
+import { FileEdit, Globe, Loader2, Lock, RefreshCw, Search, Users } from 'lucide-react';
+import type { ListmonkList } from '@/core/listmonk-types';
 
 interface ListsViewProps {
-  readonly lists: readonly SubscriberList[];
-  readonly subscribers: readonly Subscriber[];
-  readonly onCreateList: (input: {
-    name: string;
-    type: ListType;
-    optin: ListOptin;
-    description: string;
-    tags: string[];
-  }) => void;
-  readonly onUpdateList: (
-    listId: string,
-    input: {
-      name: string;
-      type: ListType;
-      optin: ListOptin;
-      description: string;
-      tags: string[];
-    },
-  ) => void;
-  readonly onDeleteList: (listId: string) => void;
+  readonly lists: readonly ListmonkList[];
+  readonly loading: boolean;
+  readonly onRefresh: () => void;
+  readonly onDraftForList: (listId: number) => void;
 }
 
-export function ListsView({
+export const ListsView: React.FC<ListsViewProps> = ({
   lists,
-  subscribers,
-  onCreateList,
-  onUpdateList,
-  onDeleteList,
-}: ListsViewProps) {
-  const [modalOpen, setModalOpen] = useState(false);
-  const [editingList, setEditingList] = useState<SubscriberList | null>(null);
-  const [name, setName] = useState('');
-  const [type, setType] = useState<ListType>('public');
-  const [optin, setOptin] = useState<ListOptin>('double');
-  const [description, setDescription] = useState('');
-  const [tagsRaw, setTagsRaw] = useState('');
+  loading,
+  onRefresh,
+  onDraftForList,
+}) => {
+  const [search, setSearch] = useState('');
 
-  const countsMap = useMemo(
-    () => computeListSubscriberCounts(lists, subscribers),
-    [lists, subscribers],
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return lists;
+    return lists.filter(
+      (l) =>
+        l.name.toLowerCase().includes(q)
+        || l.description.toLowerCase().includes(q)
+        || l.tags.some((t) => t.toLowerCase().includes(q)),
+    );
+  }, [lists, search]);
+
+  const totalMemberships = useMemo(
+    () => lists.reduce((sum, l) => sum + l.subscriber_count, 0),
+    [lists],
   );
 
-  const openCreateModal = () => {
-    setEditingList(null);
-    setName('');
-    setType('public');
-    setOptin('double');
-    setDescription('');
-    setTagsRaw('');
-    setModalOpen(true);
-  };
-
-  const openEditModal = (list: SubscriberList) => {
-    setEditingList(list);
-    setName(list.name);
-    setType(list.type);
-    setOptin(list.optin);
-    setDescription(list.description);
-    setTagsRaw(list.tags.join(', '));
-    setModalOpen(true);
-  };
-
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    const trimmedName = name.trim();
-    if (!trimmedName) return;
-    const tags = tagsRaw
-      .split(',')
-      .map((t) => t.trim())
-      .filter(Boolean);
-
-    if (editingList) {
-      onUpdateList(editingList.id, {
-        name: trimmedName,
-        type,
-        optin,
-        description: description.trim(),
-        tags,
-      });
-    } else {
-      onCreateList({
-        name: trimmedName,
-        type,
-        optin,
-        description: description.trim(),
-        tags,
-      });
-    }
-    setModalOpen(false);
-  };
-
   return (
-    <div className="space-y-5" data-testid="view-lists">
-      <header className="flex flex-wrap items-center justify-between gap-3">
+    <div className="flex h-full flex-col overflow-hidden">
+      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--lm-border)] bg-[var(--lm-card)] px-6 py-4">
         <div>
-          <h1 className="text-xl font-semibold tracking-tight">Subscriber Lists</h1>
-          <p className="text-sm mt-0.5" style={{ color: 'var(--lm-fg-muted)' }}>
-            Organize public and private audiences with single or double opt-in policies
+          <h1 className="m-0 text-lg font-bold text-[var(--lm-fg)]">Mailing Lists</h1>
+          <p className="mt-0.5 mb-0 text-xs text-[var(--lm-fg-muted)]">
+            {lists.length} real lists · {totalMemberships.toLocaleString()} total list subscriptions
+            (aggregate counts from <code>GET /api/lists</code>).
           </p>
         </div>
-        <button
-          type="button"
-          className="lm-btn-primary px-3.5 py-2 inline-flex items-center gap-1.5"
-          onClick={openCreateModal}
-          data-testid="lists-new-btn"
-        >
-          <Plus className="w-4 h-4" />
-          New List
-        </button>
+        <div className="flex items-center gap-2">
+          <div className="relative w-56">
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--lm-fg-muted)]" />
+            <input
+              type="search"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Filter lists..."
+              aria-label="Filter mailing lists"
+              className="lm-input w-full py-1.5 pl-8 text-xs"
+            />
+          </div>
+          <button
+            type="button"
+            onClick={onRefresh}
+            disabled={loading}
+            className="lm-btn-secondary inline-flex items-center gap-1.5 px-3 py-2 text-xs"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+            Refresh
+          </button>
+        </div>
       </header>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-        {lists.map((list) => {
-          const counts = countsMap.get(list.id) ?? { activeCount: 0, totalCount: 0 };
-          return (
-            <article
-              key={list.id}
-              className="lm-card p-4 flex flex-col justify-between gap-4"
-              data-testid={`list-card-${list.id}`}
-            >
-              <div className="space-y-2.5">
-                <div className="flex items-start justify-between gap-2">
-                  <h2 className="text-base font-semibold leading-snug">{list.name}</h2>
-                  <div className="flex items-center gap-1 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => openEditModal(list)}
-                      className="lm-btn-secondary p-1.5"
-                      title="Edit list"
-                      aria-label={`Edit ${list.name}`}
-                      data-testid={`list-edit-btn-${list.id}`}
+      <div className="flex-1 overflow-y-auto p-6">
+        {loading && lists.length === 0 ? (
+          <div className="flex items-center justify-center gap-2 py-16 text-sm text-[var(--lm-fg-muted)]">
+            <Loader2 className="h-4 w-4 animate-spin" />
+            Loading mailing lists from listmonk...
+          </div>
+        ) : filtered.length === 0 ? (
+          <div className="lm-card p-10 text-center text-sm text-[var(--lm-fg-muted)]">
+            No mailing lists match your filter.
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+            {filtered.map((list) => (
+              <article key={list.id} className="lm-card flex flex-col justify-between gap-4 p-4">
+                <div>
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <span className="font-mono text-[11px] text-[var(--lm-fg-muted)]">
+                        #{list.id}
+                      </span>
+                      <h2 className="m-0 truncate text-base font-bold text-[var(--lm-fg)]">
+                        {list.name}
+                      </h2>
+                    </div>
+                    <span
+                      className="lm-badge"
+                      style={{
+                        backgroundColor:
+                          list.type === 'public' ? 'var(--lm-green-bg)' : 'var(--lm-muted)',
+                        color:
+                          list.type === 'public' ? 'var(--lm-green)' : 'var(--lm-fg-secondary)',
+                      }}
                     >
-                      <Edit3 className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onDeleteList(list.id)}
-                      className="lm-btn-secondary p-1.5"
-                      title="Delete list"
-                      aria-label={`Delete ${list.name}`}
-                      style={{ color: 'var(--lm-red)' }}
-                      data-testid={`list-delete-btn-${list.id}`}
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
+                      {list.type === 'public' ? (
+                        <Globe className="h-3 w-3" />
+                      ) : (
+                        <Lock className="h-3 w-3" />
+                      )}
+                      {list.type}
+                    </span>
                   </div>
-                </div>
 
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span
-                    className="lm-badge"
-                    style={
-                      list.type === 'public'
-                        ? { background: 'var(--lm-blue-bg)', color: 'var(--lm-blue)' }
-                        : { background: 'var(--lm-violet-bg)', color: 'var(--lm-violet)' }
-                    }
-                  >
-                    {list.type === 'public' ? (
-                      <Globe className="w-3 h-3" />
-                    ) : (
-                      <Lock className="w-3 h-3" />
-                    )}
-                    {list.type === 'public' ? 'Public' : 'Private'}
-                  </span>
-                  <span
-                    className="lm-badge"
-                    style={{
-                      background: 'var(--lm-muted)',
-                      color: 'var(--lm-fg-secondary)',
-                    }}
-                  >
-                    {list.optin === 'double' ? 'Double opt-in' : 'Single opt-in'}
-                  </span>
-                </div>
+                  {list.description && (
+                    <p className="mt-2 mb-0 text-xs leading-relaxed text-[var(--lm-fg-muted)]">
+                      {list.description}
+                    </p>
+                  )}
 
-                {list.description && (
-                  <p className="text-xs leading-relaxed" style={{ color: 'var(--lm-fg-muted)' }}>
-                    {list.description}
-                  </p>
-                )}
-
-                {list.tags.length > 0 && (
-                  <div className="flex flex-wrap gap-1 pt-0.5">
+                  <div className="mt-3 flex flex-wrap items-center gap-1.5 text-[11px]">
+                    <span className="rounded bg-[var(--lm-faint)] px-2 py-0.5 text-[var(--lm-fg-secondary)]">
+                      {list.optin} opt-in
+                    </span>
+                    <span className="rounded bg-[var(--lm-faint)] px-2 py-0.5 text-[var(--lm-fg-secondary)]">
+                      {list.status}
+                    </span>
                     {list.tags.map((tag) => (
-                      <span
-                        key={tag}
-                        className="text-[11px] px-1.5 py-0.5 rounded"
-                        style={{
-                          background: 'var(--lm-faint)',
-                          color: 'var(--lm-fg-muted)',
-                        }}
-                      >
+                      <span key={tag} className="text-[var(--lm-primary)]">
                         #{tag}
                       </span>
                     ))}
                   </div>
-                )}
-              </div>
+                </div>
 
-              <div
-                className="pt-3 border-t flex items-center justify-between text-xs tabular-nums"
-                style={{ borderColor: 'var(--lm-border)', color: 'var(--lm-fg-muted)' }}
-              >
-                <span className="inline-flex items-center gap-1.5 font-medium" style={{ color: 'var(--lm-fg)' }}>
-                  <Users className="w-3.5 h-3.5" style={{ color: 'var(--lm-primary)' }} />
-                  {counts.activeCount} active
-                </span>
-                <span>{counts.totalCount} total members</span>
-              </div>
-            </article>
-          );
-        })}
-      </div>
-
-      {modalOpen && (
-        <div
-          className="fixed inset-0 z-40 flex items-center justify-center p-4 bg-black/45"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="list-modal-title"
-          data-testid="list-modal"
-        >
-          <div className="lm-card w-full max-w-md p-5 space-y-4 shadow-xl">
-            <div className="flex items-center justify-between">
-              <h2 id="list-modal-title" className="text-base font-semibold">
-                {editingList ? 'Edit Subscriber List' : 'Create Subscriber List'}
-              </h2>
-              <button
-                type="button"
-                onClick={() => setModalOpen(false)}
-                className="p-1 rounded hover:opacity-75 cursor-pointer"
-                aria-label="Close modal"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <form onSubmit={handleSubmit} className="space-y-3.5">
-              <label className="block space-y-1">
-                <span className="text-xs font-medium">List Name</span>
-                <input
-                  type="text"
-                  required
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder="e.g. Monthly Engineering Digest"
-                  className="lm-input w-full"
-                  data-testid="list-form-name"
-                />
-              </label>
-
-              <div className="grid grid-cols-2 gap-3">
-                <label className="block space-y-1">
-                  <span className="text-xs font-medium">Visibility</span>
-                  <select
-                    value={type}
-                    onChange={(e) => setType(e.target.value as ListType)}
-                    className="lm-input w-full"
-                    data-testid="list-form-type"
+                <div className="flex items-center justify-between border-t border-[var(--lm-border)] pt-3">
+                  <div className="flex items-center gap-1.5 text-sm font-bold tabular-nums text-[var(--lm-fg)]">
+                    <Users className="h-4 w-4 text-[var(--lm-primary)]" />
+                    {list.subscriber_count.toLocaleString()}
+                    <span className="text-xs font-normal text-[var(--lm-fg-muted)]">
+                      subscribers
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onDraftForList(list.id)}
+                    className="lm-btn-secondary inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs"
                   >
-                    <option value="public">Public</option>
-                    <option value="private">Private</option>
-                  </select>
-                </label>
-
-                <label className="block space-y-1">
-                  <span className="text-xs font-medium">Opt-in Mode</span>
-                  <select
-                    value={optin}
-                    onChange={(e) => setOptin(e.target.value as ListOptin)}
-                    className="lm-input w-full"
-                    data-testid="list-form-optin"
-                  >
-                    <option value="double">Double opt-in</option>
-                    <option value="single">Single opt-in</option>
-                  </select>
-                </label>
-              </div>
-
-              <label className="block space-y-1">
-                <span className="text-xs font-medium">Tags (comma-separated)</span>
-                <input
-                  type="text"
-                  value={tagsRaw}
-                  onChange={(e) => setTagsRaw(e.target.value)}
-                  placeholder="weekly, product, engineering"
-                  className="lm-input w-full"
-                  data-testid="list-form-tags"
-                />
-              </label>
-
-              <label className="block space-y-1">
-                <span className="text-xs font-medium">Description</span>
-                <textarea
-                  rows={3}
-                  value={description}
-                  onChange={(e) => setDescription(e.target.value)}
-                  placeholder="Short description of who subscribes to this list..."
-                  className="lm-input w-full resize-y"
-                  data-testid="list-form-description"
-                />
-              </label>
-
-              <div className="flex justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setModalOpen(false)}
-                  className="lm-btn-secondary px-3.5 py-2"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="lm-btn-primary px-4 py-2"
-                  data-testid="list-form-submit"
-                >
-                  {editingList ? 'Save Changes' : 'Create List'}
-                </button>
-              </div>
-            </form>
+                    <FileEdit className="h-3.5 w-3.5" />
+                    Draft Issue
+                  </button>
+                </div>
+              </article>
+            ))}
           </div>
-        </div>
-      )}
+        )}
+      </div>
     </div>
   );
-}
+};

@@ -1,30 +1,35 @@
-# listmonk (Nimi App)
+# listmonk — Real listmonk Newsletter & Mailing-List Companion (Nimi Native Desktop App)
 
-Local-first Newsletter & Subscriber Studio adapted from [knadh/listmonk](https://github.com/knadh/listmonk) for the Nimi App ecosystem (`managed-web` + `web`).
-
-## Upstream Provenance
-
-- **Upstream Repository**: https://github.com/knadh/listmonk
-- **Baseline Commit**: `1c53af7`
-- **License**: GNU Affero General Public License v3.0 (`LICENSE`)
-- **Adaptation Scope**: Pruned upstream Go/PostgreSQL server stack and Alpine/Buefy SSR templates into a clean, local-first React 18 + TypeScript + Vite 6 + Tailwind v4 studio persisted in browser `localStorage`, preserving listmonk's minimalist publishing workflow, `#0055d4` visual identity, template variables, and adding on-demand Nimi AI editing (`editor` slot) plus passive cross-app `integration.provide` (`io.github.nimiplatform.listmonk.campaigns.v1`).
+Real **listmonk Newsletter & Mailing-List Companion** (`native` Electron carrier) adapted for Nimi Desktop (AGPL-3.0-or-later License). Connects directly to your own self-hosted listmonk server (`http://` on LAN/loopback or `https://` remote) via the official listmonk REST API (`/api/*`, HTTP `token` / `Basic` authentication) through a scoped main-process proxy. No bundled Go/PostgreSQL/SMTP stack and zero fake/simulated subscriber or campaign data.
 
 ## Features
 
-- **Dashboard**: Subscriber growth KPIs, active lists breakdown, sent/scheduled/draft campaign counts, weighted open/click rates, SVG analytics charts, and recent campaign status table.
-- **Campaign Composer & Studio**: Full CRUD for Draft, Scheduled, and Sent campaigns with Subject, Preview Text, Target Lists, Template Picker, Markdown/HTML split-pane editor with XSS-safe sandboxed `<iframe sandbox="">` live preview (Desktop/Mobile toggle & live subscriber merge-tag interpolation), test-send preview simulation, and **Export Ready HTML** / **Export EML** (RFC 5322 MIME multipart/alternative).
-- **Subscribers, Lists & Templates**: CRUD for Public/Private lists (Single/Double opt-in), searchable/filterable subscribers table (`Subscribed`, `Unsubscribed`, `Bounced`) with validated custom JSON attributes, RFC-4180 CSV import & export, and customizable email templates library.
-- **On-Demand Nimi AI (`editor` slot)**: Slide-over AI Newsletter Editor drawer with `<nimi-model-pill slot-id="editor" />`, 1-click issue drafting from bullet outlines, 5 A/B subject + preview variants with 1-click apply, and draft tone/clarity refinement.
-- **Cross-App Integration (`integration.provide`)**: Passively registers `io.github.nimiplatform.listmonk.campaigns.v1` (`campaigns.list_drafts`, `effect: 'read'`, `retryPolicy: 'none'`, `supportsCancel: false`).
+- **Real listmonk REST API Companion**: Connect via Server URL + API Username + API Token (`GET /api/health` & `GET /api/config`), inspect live Campaigns (`GET /api/campaigns`, `GET /api/campaigns/{id}`), create & update real `draft` newsletter campaigns (`POST /api/campaigns`, `PUT /api/campaigns/{id}`), inspect Mailing Lists with live aggregate counts (`GET /api/lists`), browse Templates (`GET /api/templates`) and instance stats (`GET /api/dashboard/counts`), and view paginated read-only Subscriber summaries (`GET /api/subscribers`).
+- **Draft-Only Safety Posture & Scoped Main-Process Proxy Security**:
+  - Persists credentials inside `userData/listmonk-companion/` using Electron `safeStorage` encryption when available (never exposed raw to renderer).
+  - Strictly restricts traffic to the user-configured listmonk server origin, blocking cloud metadata/link-local hosts and unconfigured origins (`403`).
+  - Blocks campaign dispatch/status transitions (`PUT /api/campaigns/{id}/status`), test/transactional sends (`/api/campaigns/{id}/test`, `/api/tx`), non-draft `status`/`send_at` payloads, and subscriber/list/template mutations (`403`) so mass email delivery always stays inside listmonk's own admin UI.
+  - Fails closed (`403`, 0 bytes forwarded) on cross-origin redirects carrying a request body (`307`/`308`), and strips `Authorization`/`Cookie` headers on bodyless cross-origin redirects.
+- **On-Demand Newsletter Editor Copilot (`Alt+L`, `editor` slot)**: Grounded A/B subject-line brainstorming, Markdown/HTML issue drafting, and past-campaign structure review using live listmonk lists and campaign drafts (strictly excludes raw subscriber email PII; advisory/draft-only).
+- **Cross-App Newsletter Integration (`io.github.nimiplatform.listmonk.newsletter.v1`)**: Exposes live listmonk-backed operations (`newsletter.list_campaigns`, `newsletter.list_audiences` with zero subscriber PII, and draft-only `newsletter.create_draft`), failing closed when disconnected or given invalid inputs.
 
-## Development Scripts
+## Upstream Attribution & Baseline
+
+- **Upstream repository**: https://github.com/knadh/listmonk
+- **Baseline commit**: `1c53af7`
+- **Upstream owner & license**: Kailash Nadh and listmonk contributors, licensed under **AGPL-3.0-or-later** (preserved in [`LICENSE`](./LICENSE)).
+
+## Development
 
 ```bash
 pnpm install
-pnpm run sync
-pnpm run test
+pnpm run typecheck
+pnpm run test:app
 pnpm run build
-pnpm run build:web
-pnpm run check
-pnpm run pack
+pnpm run build:electron
+pnpm exec nimi-app check
 ```
+
+## License
+
+AGPL-3.0-or-later — see [`LICENSE`](./LICENSE).

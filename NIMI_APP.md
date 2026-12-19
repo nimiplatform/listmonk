@@ -1,42 +1,53 @@
-# listmonk — Newsletter & Subscriber Studio
+# listmonk — Real listmonk Newsletter & Mailing-List Companion
 
-listmonk is a local-first newsletter publishing studio, split-pane Markdown/HTML email composer, template manager, and subscriber list workspace. Draft and preview styled email issues offline, organize public and private mailing lists, manage subscribers with custom JSON attributes and CSV import/export, simulate test deliveries, and export production-ready `.html` or `.eml` email files.
+listmonk for Nimi Desktop is a **Real listmonk Newsletter & Mailing-List Companion** that connects directly to your own self-hosted listmonk instance (`http://` on LAN/loopback or `https://` over the internet) via the official listmonk REST API (`/api/*`) using HTTP API Token (`Authorization: token <username>:<token>`) or HTTP Basic authentication. It does **not** bundle a Go backend, PostgreSQL database, or SMTP mail server, and ships zero fake demo subscribers, lists, or campaigns.
+
+For safety, this companion is strictly **read + campaign draft management only**: you can inspect live campaigns, mailing lists, templates, and paginated subscriber summaries, and create or edit `draft` newsletter campaigns on your server—while starting a live mass email dispatch (`PUT /api/campaigns/{id}/status`) or mutating subscriber lists is blocked by the companion proxy and remains under your explicit review inside listmonk's own admin web console.
 
 ## First Steps
 
-1. **Explore the Dashboard immediately** — listmonk opens offline with starter subscriber lists, sample subscribers, three email templates, and four starter campaigns (draft, scheduled, and sent) so you can inspect subscriber growth KPIs, open/click rates, and recent campaign status right away. No sign-in is required.
-2. **Compose & preview a newsletter** — Open any campaign (or click **New Campaign**) to edit the **Subject**, **Preview Text**, **Target Lists**, and **Template** in the split-pane **Markdown / HTML** composer. Switch between Desktop and Mobile preview widths and test recipient merge tags (such as `{{ .Subscriber.Name }}`) in the sandboxed live preview.
-3. **Simulate test delivery & export** — Use **Test Send** to preview recipient personalization and record a local simulated delivery check, or click **Export HTML** / **Export EML** to download a ready-to-send email HTML file or RFC 5322 `.eml` message for your mail client or SMTP relay.
-4. **Manage Lists, Subscribers & Templates** — Create Public or Private lists with Single or Double opt-in policies, filter subscribers by status (`Subscribed`, `Unsubscribed`, `Bounced`) or list membership, edit custom JSON attributes, import or export subscribers via CSV, and customize reusable HTML templates.
+1. **Create an API User in Your listmonk Server** — Sign in to your self-hosted listmonk admin UI, open **Users → API Users**, create an API user with campaign/list/template read and campaign draft management permissions, and copy the **Username** and **API Token**.
+2. **Connect to Your listmonk Server** — Enter your listmonk server URL (for example, `http://127.0.0.1:9000`, `http://192.168.1.50:9000`, or `https://newsletter.example.com`), your API Username, and your API Token. Click **Test Connection** to verify live server health (`GET /api/health`) and instance configuration (`GET /api/config`), then click **Connect & Save**.
+3. **Inspect Live Lists, Campaigns, Templates & Draft New Issues** — Browse real campaigns (`GET /api/campaigns`), mailing lists with live subscriber counts (`GET /api/lists`), reusable templates (`GET /api/templates`), and paginated read-only subscriber summaries (`GET /api/subscribers`). Create (`POST /api/campaigns`) or refine (`PUT /api/campaigns/{id}`) real `draft` campaigns with Markdown/HTML editing and a sandboxed live preview, then open your listmonk admin UI whenever you are ready to test-send or start mass delivery.
+4. **Switch or Disconnect Anytime** — Click **Switch Server** or **Disconnect** in the sidebar to delete the saved server credentials and immediately revoke the proxy origin allowlist.
 
-## Optional AI Newsletter Editor (Nimi Runtime)
+## On-Demand Newsletter Editor Copilot (`Alt+L`)
 
-Open the on-demand **AI Editor** drawer from the sidebar or Campaign Composer whenever you want AI assistance routed through your connected Nimi PC (`editor` slot):
+Press **`Alt+L`** or click **AI Editor** while connected to open the on-demand Nimi AI assistant powered by the required `editor` (`text.generate`) model slot:
 
-- **Draft Issue from Outline** — Turn a topic, tone, and bullet outline into a full Markdown newsletter issue with suggested subject and preview text, then insert it into your campaign with one click.
-- **A/B Subject & Preview Optimizer** — Generate 5 distinct subject line and preview text variants for A/B testing and apply any variant to your active campaign with one click.
-- **Refine Tone & Clarity** — Tighten, clarify, or adjust the editorial voice of your current campaign draft and apply the revision directly.
+- **Subject A/B Lab** — Generates 5 distinct A/B subject lines and editorial angles grounded in your active draft campaign, target list names and aggregate audience counts, and recent campaign subjects.
+- **Draft Newsletter Issue** — Writes a complete Markdown or HTML newsletter draft from your bullet outline or brief, aligned with your real listmonk lists and past campaign cadence.
+- **Campaign Structure Review** — Reviews clarity, pacing, CTA placement, and subject-body alignment for the active draft against recent campaigns on your server.
 
-If Nimi is not connected or the `editor` slot is not configured yet, triggering an AI action opens Nimi Center to guide setup without clearing or modifying your local campaigns, lists, templates, or subscribers.
+**Advisory & Privacy Guardrails:**
+- Subscriber email addresses and individual subscriber records are **never** included in AI prompts; only aggregate list counts, list descriptions, and campaign metadata/drafts are provided, and any incidental email address pattern is redacted before prompting.
+- AI output is strictly advisory: clicking **Insert Body into Draft** or **Apply Subject Line** populates the local draft editor for your review, never auto-saves without your explicit **Save Draft** click, and can never trigger campaign delivery.
+- If Nimi Runtime is not connected or the `editor` slot is not configured yet, triggering the AI Editor guides you to Nimi Center while leaving your listmonk server session and open draft untouched.
 
 ## Cross-App Newsletter Integration
 
-When connected to Nimi Runtime, listmonk passively registers the local partner service `io.github.nimiplatform.listmonk.campaigns.v1` (**listmonk · Newsletter Studio**) so permitted Nimi Apps can read campaign draft summaries and subscriber list counts via `campaigns.list_drafts`. Permissions are controlled in Nimi Home, and listmonk unregisters automatically whenever your Nimi session disconnects or is revoked.
+When connected to Nimi Runtime, listmonk Companion registers `io.github.nimiplatform.listmonk.newsletter.v1` backed live by your connected listmonk server:
 
-## Data & Privacy
+- `newsletter.list_campaigns` (`read`) — Reads live campaign summaries (status, subject, lists, delivery/open/click stats; no subscriber PII) via `GET /api/campaigns`.
+- `newsletter.list_audiences` (`read`) — Reads live mailing list metadata and aggregate subscriber counts via `GET /api/lists` (strictly zero subscriber email PII).
+- `newsletter.create_draft` (`write`) — Creates a `draft` regular newsletter campaign via `POST /api/campaigns` (rejects `send_at` scheduling and any non-draft status; never sends mail).
 
-- All campaigns, subscriber lists, subscriber profiles (including contact emails and custom JSON attributes), email templates, and test-send simulation logs are stored locally in your browser's `localStorage` on this device.
-- No subscriber data is uploaded to third-party servers or external mail relays by this App.
-- Only the outline, draft copy, or campaign context you explicitly submit inside the **AI Editor** drawer is sent to your configured Nimi Runtime model.
+All operations fail closed when no listmonk server is connected or when inputs are invalid.
+
+## Data Handling, Network & Storage
+
+- **Direct Server Traffic via Scoped Main-Process Proxy** — All listmonk API requests pass through an Electron main-process proxy restricted strictly to your configured listmonk server origin. Credentials (`Authorization: token <username>:<token>` or `Basic`) are injected in the main process and never exposed to renderer storage. Unconfigured hosts, cloud metadata endpoints, campaign dispatch transitions (`/api/campaigns/{id}/status`, `/api/campaigns/{id}/test`, `/api/tx`), subscriber/list mutations, and cross-origin redirects carrying request bodies (`307`/`308` POST/PUT) are rejected (`403`, zero bytes forwarded). Credential headers (`Authorization`, `Cookie`) are stripped on any bodyless cross-origin redirect.
+- **Local App Storage** — Connection settings and the proxy origin allowlist are stored under your Nimi Host Electron `userData` directory in `listmonk-companion/connection.json` (API token encrypted with Electron `safeStorage` when available, or owner-only `0600` file fallback) and `listmonk-companion/proxy-allowlist.json`.
+- **Zero Telemetry** — listmonk Companion collects no analytics or crash telemetry.
 
 ## Limitations
 
-- This local-first Nimi App runs entirely client-side without requiring a Go server, PostgreSQL database, or live SMTP credentials.
-- **Test Send** and **Send Campaign** run local delivery simulations inside the studio; to deliver mail to real recipients, export the compiled `.html` or `.eml` file and dispatch it through your preferred mail server or self-hosted listmonk instance.
-- Exported HTML and EML files do not automatically append an AI provenance banner; review AI-assisted copy before publishing.
+- This app is a native desktop companion client and **does not bundle a listmonk server, PostgreSQL database, or SMTP relay**; you must run or have access to an existing self-hosted listmonk instance.
+- By design, starting or scheduling mass email delivery (`PUT /api/campaigns/{id}/status`), sending test emails, and mutating subscribers/lists/templates are disabled in this companion and must be performed directly in your listmonk admin web console.
+- Drafts saved to your listmonk server do not automatically insert an AI provenance notice; always review AI-assisted copy before publishing in listmonk.
 
 ## Help & Upstream Project
 
-- listmonk Nimi adaptation & issue tracker: https://github.com/nimiplatform/listmonk/issues
+- listmonk Nimi Companion issues: https://github.com/nimiplatform/listmonk/issues
 - Upstream listmonk project (AGPL-3.0-or-later): https://github.com/knadh/listmonk
-- Upstream listmonk documentation: https://listmonk.app/docs
+- Official listmonk API documentation: https://listmonk.app/docs/apis/apis/
