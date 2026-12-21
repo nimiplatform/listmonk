@@ -98,6 +98,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
               <span className="shrink-0 font-mono text-[10px]">{session.serverVersion}</span>
             )}
           </div>
+          {session.sessionOnly && (
+            <div className="mt-1.5 rounded border border-amber-500/30 bg-[var(--lm-amber-bg)] px-2 py-1 text-[10px] font-medium text-[var(--lm-amber)]">
+              Session-only · reconnect on next launch
+            </div>
+          )}
         </div>
       </div>
 

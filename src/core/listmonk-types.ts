@@ -1,5 +1,17 @@
 export type ListmonkAuthMode = 'token' | 'basic';
 
+export type ListmonkReconnectReason =
+  | 'legacy-plaintext-purged'
+  | 'encryption-unavailable'
+  | 'session-only-reconnect';
+
+export interface ListmonkReconnectHint {
+  readonly serverUrl: string;
+  readonly username: string;
+  readonly authMode: ListmonkAuthMode;
+  readonly reason: ListmonkReconnectReason;
+}
+
 export interface ConnectedListmonkSession {
   readonly serverUrl: string;
   readonly serverOrigin: string;
@@ -11,6 +23,7 @@ export interface ConnectedListmonkSession {
   readonly rootUrl: string | null;
   readonly connectedAt: string;
   readonly proxyBaseUrl: string;
+  readonly sessionOnly?: boolean;
 }
 
 export interface VerifiedListmonkTestResult {
@@ -27,6 +40,7 @@ export interface VerifiedListmonkTestResult {
 
 export interface ListmonkNimiHostBridge {
   readonly getConnection: () => Promise<ConnectedListmonkSession | null>;
+  readonly getReconnectHint?: () => Promise<ListmonkReconnectHint | null>;
   readonly testConnection: (payload: {
     readonly serverUrl: string;
     readonly username: string;

@@ -12,6 +12,7 @@ contextBridge.exposeInMainWorld('listmonkNimiHost', {
   }) => ipcRenderer.invoke('listmonk:connect', payload),
   disconnect: () => ipcRenderer.invoke('listmonk:disconnect'),
   getConnection: () => ipcRenderer.invoke('listmonk:get-connection'),
+  getReconnectHint: () => ipcRenderer.invoke('listmonk:get-reconnect-hint'),
   openExternal: (url: string) => ipcRenderer.invoke('listmonk:open-external', { url }),
   testConnection: (payload: {
     serverUrl: string;

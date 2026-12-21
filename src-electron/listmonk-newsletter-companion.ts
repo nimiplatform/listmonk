@@ -387,6 +387,7 @@ export class ListmonkNewsletterCompanion {
       allowlist: this.allowlist,
       fetchImpl: this.fetchImpl,
       getActiveAuthHeaders: (origin) => this.connectionStore.getAuthHeadersForOrigin(origin),
+      getActiveServerBasePath: (origin) => this.connectionStore.getBasePathnameForOrigin(origin),
       rendererOrigin: INTERNAL_LISTMONK_COMPANION_ORIGIN,
       signal: options.signal,
       timeoutMs: 15_000,

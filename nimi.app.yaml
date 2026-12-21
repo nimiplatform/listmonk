@@ -2,7 +2,6 @@ schema_version: 2
 manifest_role: submitted-input
 profile: standalone
 app_id: io.github.nimiplatform.listmonk
-public_slug: listmonk
 carriers:
   - native
 surface_tone: auto
@@ -27,7 +26,7 @@ storage_policy:
   kind: app-owned-os-storage
   os_storage_disclosure:
     - path_pattern: Electron userData within the Nimi host profile (listmonk-companion/connection.json)
-      purpose: Stores your configured listmonk server URL, instance metadata, API username, auth mode, and API token (encrypted with Electron safeStorage when available, or owner-only 0600 file fallback) used solely by the scoped main-process proxy
+      purpose: Stores your configured listmonk server URL, instance metadata, API username, auth mode, and Electron safeStorage-encrypted API token (never written in plaintext; if OS encryption is unavailable, the token stays in memory for the current session only) used solely by the scoped main-process proxy
       expected_size_band: Under 64 KiB
     - path_pattern: Electron userData within the Nimi host profile (listmonk-companion/proxy-allowlist.json)
       purpose: Machine-local allowlist restricting the main-process listmonk proxy strictly to your configured HTTP/HTTPS listmonk server origin

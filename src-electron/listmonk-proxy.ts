@@ -41,7 +41,6 @@ export const CREDENTIAL_REQUEST_HEADERS = ['authorization', 'cookie'] as const;
 const FORWARDED_REQUEST_HEADERS = [
   'accept',
   'accept-language',
-  ...CREDENTIAL_REQUEST_HEADERS,
   'cache-control',
   'content-type',
   'if-modified-since',
@@ -68,6 +67,18 @@ const STRIPPED_RESPONSE_HEADERS = new Set([
 
 export type ListmonkAuthMode = 'token' | 'basic';
 
+export type ListmonkReconnectReason =
+  | 'legacy-plaintext-purged'
+  | 'encryption-unavailable'
+  | 'session-only-reconnect';
+
+export interface ListmonkReconnectHint {
+  readonly serverUrl: string;
+  readonly username: string;
+  readonly authMode: ListmonkAuthMode;
+  readonly reason: ListmonkReconnectReason;
+}
+
 export interface ListmonkSecretCipher {
   readonly isAvailable: () => boolean;
   readonly encrypt: (plaintext: string) => string;
@@ -85,6 +96,7 @@ export interface ListmonkConnectionProfile {
   readonly fromEmail: string | null;
   readonly rootUrl: string | null;
   readonly connectedAt: string;
+  readonly sessionOnly: boolean;
 }
 
 export interface ListmonkPublicConnectionProfile {
@@ -97,6 +109,7 @@ export interface ListmonkPublicConnectionProfile {
   readonly fromEmail: string | null;
   readonly rootUrl: string | null;
   readonly connectedAt: string;
+  readonly sessionOnly: boolean;
 }
 
 export interface VerifiedListmonkConnection {
@@ -115,6 +128,7 @@ export interface ListmonkProxyHandlerOptions {
   readonly allowlist: ListmonkServerOriginAllowlist;
   readonly fetchImpl?: typeof fetch;
   readonly getActiveAuthHeaders?: (targetOrigin: string) => Record<string, string> | null;
+  readonly getActiveServerBasePath?: (targetOrigin: string) => string | null;
   readonly rendererOrigin: string;
   readonly signal?: AbortSignal;
   readonly timeoutMs?: number;
@@ -123,6 +137,8 @@ export interface ListmonkProxyHandlerOptions {
 export interface ParsedListmonkProxyTarget {
   readonly targetOrigin: string;
   readonly targetUrl: URL;
+  readonly canonicalPathSegments: readonly string[];
+  readonly canonicalPathname: string;
 }
 
 export class ListmonkProxyValidationError extends Error {
@@ -231,6 +247,82 @@ export function validateListmonkServerOrigin(rawUrl: string): string {
   return parsed.origin;
 }
 
+export function parseCanonicalPathSegments(rawPathname: string): readonly string[] {
+  if (typeof rawPathname !== 'string' || hasControlChars(rawPathname)) {
+    throw new ListmonkProxyValidationError('Proxy target path contains control characters.', 400);
+  }
+  if (rawPathname.includes('\\')) {
+    throw new ListmonkProxyValidationError('Proxy target path contains forbidden characters.', 400);
+  }
+
+  const trimmedStart = rawPathname.startsWith('/') ? rawPathname.slice(1) : rawPathname;
+  if (trimmedStart === '') {
+    return [];
+  }
+
+  const rawSegments = trimmedStart.split('/');
+  const canonical: string[] = [];
+
+  for (let i = 0; i < rawSegments.length; i += 1) {
+    const rawSegment = rawSegments[i] ?? '';
+    if (rawSegment === '') {
+      if (i === rawSegments.length - 1) {
+        continue;
+      }
+      throw new ListmonkProxyValidationError('Proxy target path contains empty segments.', 400);
+    }
+
+    if (/%2f|%5c/iu.test(rawSegment)) {
+      throw new ListmonkProxyValidationError(
+        'Proxy target path segment contains encoded path separators.',
+        400,
+      );
+    }
+
+    let decoded: string;
+    try {
+      decoded = decodeURIComponent(rawSegment);
+    } catch {
+      throw new ListmonkProxyValidationError(
+        'Proxy target path segment has invalid percent-encoding.',
+        400,
+      );
+    }
+
+    if (decoded.includes('\0') || hasControlChars(decoded)) {
+      throw new ListmonkProxyValidationError(
+        'Proxy target path segment contains control characters.',
+        400,
+      );
+    }
+
+    if (decoded.includes('/') || decoded.includes('\\')) {
+      throw new ListmonkProxyValidationError(
+        'Proxy target path segment contains forbidden path separators.',
+        400,
+      );
+    }
+
+    if (decoded === '.' || decoded === '..') {
+      throw new ListmonkProxyValidationError(
+        'Proxy target path must not contain dot traversal segments.',
+        400,
+      );
+    }
+
+    canonical.push(decoded);
+  }
+
+  return canonical;
+}
+
+function buildCanonicalPathname(segments: readonly string[]): string {
+  if (segments.length === 0) {
+    return '/';
+  }
+  return `/${segments.map((segment) => encodeURIComponent(segment)).join('/')}`;
+}
+
 export function normalizeListmonkServerUrl(rawUrl: string): string {
   const origin = validateListmonkServerOrigin(rawUrl);
   const parsed = new URL(rawUrl.trim());
@@ -239,11 +331,13 @@ export function normalizeListmonkServerUrl(rawUrl: string): string {
       'listmonk server URL must not contain query parameters or hash fragments.',
     );
   }
-  let cleanSubpath = parsed.pathname.replace(/\/+$/u, '');
-  if (/\/api$/iu.test(cleanSubpath)) {
-    cleanSubpath = cleanSubpath.replace(/\/api$/iu, '');
-  }
-  const subpath = cleanSubpath === '/' ? '' : cleanSubpath;
+  const canonicalSegments = parseCanonicalPathSegments(parsed.pathname);
+  const trimmedSegments =
+    canonicalSegments.length > 0
+    && canonicalSegments[canonicalSegments.length - 1]?.toLowerCase() === 'api'
+      ? canonicalSegments.slice(0, -1)
+      : canonicalSegments;
+  const subpath = trimmedSegments.length > 0 ? buildCanonicalPathname(trimmedSegments) : '';
   return `${origin}${subpath}`;
 }
 
@@ -260,6 +354,7 @@ export function toPublicConnectionProfile(
     fromEmail: profile.fromEmail,
     rootUrl: profile.rootUrl,
     connectedAt: profile.connectedAt,
+    sessionOnly: profile.sessionOnly,
   };
 }
 
@@ -376,6 +471,7 @@ interface StoredConnectionFilePayload {
 
 export class ListmonkConnectionStore {
   private profile: ListmonkConnectionProfile | null = null;
+  private reconnectHint: ListmonkReconnectHint | null = null;
 
   constructor(
     private readonly storageFilePath: string | null,
@@ -389,6 +485,25 @@ export class ListmonkConnectionStore {
 
   getPublicProfile(): ListmonkPublicConnectionProfile | null {
     return this.profile ? toPublicConnectionProfile(this.profile) : null;
+  }
+
+  getReconnectHint(): ListmonkReconnectHint | null {
+    return this.reconnectHint;
+  }
+
+  getBasePathnameForOrigin(origin: string): string | null {
+    if (!this.profile) {
+      return null;
+    }
+    try {
+      const canonical = validateListmonkServerOrigin(origin);
+      if (canonical !== this.profile.serverOrigin) {
+        return null;
+      }
+      return new URL(this.profile.serverUrl).pathname;
+    } catch {
+      return null;
+    }
   }
 
   getAuthHeadersForOrigin(origin: string): Record<string, string> | null {
@@ -412,12 +527,36 @@ export class ListmonkConnectionStore {
     }
   }
 
+  private async writeDiskPayload(payload: Record<string, unknown>): Promise<void> {
+    if (!this.storageFilePath) {
+      return;
+    }
+    const dir = path.dirname(this.storageFilePath);
+    await mkdir(dir, { mode: 0o700, recursive: true });
+    await writeFile(
+      this.storageFilePath,
+      `${JSON.stringify(payload, null, 2)}\n`,
+      { encoding: 'utf8', mode: 0o600 },
+    );
+  }
+
   async load(): Promise<ListmonkConnectionProfile | null> {
     if (!this.storageFilePath) {
+      await this.allowlist.syncOrigins(this.profile ? [this.profile.serverOrigin] : []);
       return this.profile;
     }
+
+    let raw: string;
     try {
-      const raw = await readFile(this.storageFilePath, 'utf8');
+      raw = await readFile(this.storageFilePath, 'utf8');
+    } catch {
+      this.profile = null;
+      this.reconnectHint = null;
+      await this.allowlist.syncOrigins([]);
+      return null;
+    }
+
+    try {
       const parsed = JSON.parse(raw) as StoredConnectionFilePayload;
       const serverUrl = normalizeListmonkServerUrl(
         typeof parsed?.serverUrl === 'string' ? parsed.serverUrl : '',
@@ -428,53 +567,119 @@ export class ListmonkConnectionStore {
       );
       const authMode = validateListmonkAuthMode(parsed?.authMode);
 
-      let apiToken = '';
-      if (
-        typeof parsed?.apiTokenEncrypted === 'string'
-        && parsed.apiTokenEncrypted.trim()
-        && this.cipher?.isAvailable()
-      ) {
-        apiToken = validateListmonkApiToken(this.cipher.decrypt(parsed.apiTokenEncrypted));
-      } else if (typeof parsed?.apiToken === 'string' && parsed.apiToken.trim()) {
-        apiToken = validateListmonkApiToken(parsed.apiToken);
-      } else {
-        this.profile = null;
-        return null;
-      }
+      const hasLegacyPlaintext =
+        typeof parsed?.apiToken === 'string' && parsed.apiToken.trim().length > 0;
+      const hasEncryptedField =
+        typeof parsed?.apiTokenEncrypted === 'string' && parsed.apiTokenEncrypted.trim().length > 0;
 
       const serverLabel =
         typeof parsed.serverLabel === 'string' && parsed.serverLabel.trim()
           ? parsed.serverLabel.trim().slice(0, 160)
           : new URL(serverOrigin).host;
+      const serverVersion =
+        typeof parsed.serverVersion === 'string' && parsed.serverVersion.trim()
+          ? parsed.serverVersion.trim().slice(0, 80)
+          : null;
+      const fromEmail =
+        typeof parsed.fromEmail === 'string' && parsed.fromEmail.trim()
+          ? parsed.fromEmail.trim().slice(0, 200)
+          : null;
+      const rootUrl =
+        typeof parsed.rootUrl === 'string' && parsed.rootUrl.trim()
+          ? parsed.rootUrl.trim().slice(0, 512)
+          : null;
+      const connectedAt =
+        typeof parsed.connectedAt === 'string' && parsed.connectedAt.trim()
+          ? parsed.connectedAt.trim()
+          : new Date().toISOString();
 
-      this.profile = {
-        serverUrl,
-        serverOrigin,
-        serverLabel,
-        username,
-        apiToken,
-        authMode,
-        serverVersion:
-          typeof parsed.serverVersion === 'string' && parsed.serverVersion.trim()
-            ? parsed.serverVersion.trim().slice(0, 80)
-            : null,
-        fromEmail:
-          typeof parsed.fromEmail === 'string' && parsed.fromEmail.trim()
-            ? parsed.fromEmail.trim().slice(0, 200)
-            : null,
-        rootUrl:
-          typeof parsed.rootUrl === 'string' && parsed.rootUrl.trim()
-            ? parsed.rootUrl.trim().slice(0, 512)
-            : null,
-        connectedAt:
-          typeof parsed.connectedAt === 'string' && parsed.connectedAt.trim()
-            ? parsed.connectedAt.trim()
-            : new Date().toISOString(),
-      };
-      await this.allowlist.syncOrigins([serverOrigin]);
-      return this.profile;
-    } catch {
+      let apiToken: string | null = null;
+      if (hasEncryptedField && this.cipher?.isAvailable()) {
+        try {
+          apiToken = validateListmonkApiToken(
+            this.cipher.decrypt(parsed.apiTokenEncrypted as string),
+          );
+        } catch {
+          apiToken = null;
+        }
+      }
+
+      if (apiToken) {
+        if (hasLegacyPlaintext || 'apiToken' in parsed) {
+          await this.writeDiskPayload({
+            serverUrl,
+            serverLabel,
+            username,
+            authMode,
+            apiTokenEncrypted: (parsed.apiTokenEncrypted as string).trim(),
+            serverVersion,
+            fromEmail,
+            rootUrl,
+            connectedAt,
+          });
+        }
+        this.profile = {
+          serverUrl,
+          serverOrigin,
+          serverLabel,
+          username,
+          apiToken,
+          authMode,
+          serverVersion,
+          fromEmail,
+          rootUrl,
+          connectedAt,
+          sessionOnly: false,
+        };
+        this.reconnectHint = null;
+        await this.allowlist.syncOrigins([serverOrigin]);
+        return this.profile;
+      }
+
+      // Never accept plaintext apiToken from disk; purge legacy plaintext tokens and require reconnect.
       this.profile = null;
+      if (hasLegacyPlaintext || 'apiToken' in parsed) {
+        await this.writeDiskPayload({
+          serverUrl,
+          serverLabel,
+          username,
+          authMode,
+          serverVersion,
+          fromEmail,
+          rootUrl,
+          connectedAt,
+        });
+        this.reconnectHint = {
+          serverUrl,
+          username,
+          authMode,
+          reason: 'legacy-plaintext-purged',
+        };
+      } else if (hasEncryptedField) {
+        this.reconnectHint = {
+          serverUrl,
+          username,
+          authMode,
+          reason: 'encryption-unavailable',
+        };
+      } else {
+        this.reconnectHint = {
+          serverUrl,
+          username,
+          authMode,
+          reason: 'session-only-reconnect',
+        };
+      }
+
+      await this.allowlist.syncOrigins([]);
+      return null;
+    } catch {
+      if (raw.includes('apiToken')) {
+        await rm(this.storageFilePath, { force: true }).catch(() => undefined);
+      }
+      this.profile = null;
+      this.reconnectHint = null;
+      await this.allowlist.syncOrigins([]);
       return null;
     }
   }
@@ -500,6 +705,19 @@ export class ListmonkConnectionStore {
         ? input.serverLabel.trim().slice(0, 160)
         : new URL(serverOrigin).host;
 
+    let encryptedToken: string | null = null;
+    if (this.cipher?.isAvailable()) {
+      try {
+        const candidate = this.cipher.encrypt(apiToken);
+        if (typeof candidate === 'string' && candidate.trim()) {
+          encryptedToken = candidate.trim();
+        }
+      } catch {
+        encryptedToken = null;
+      }
+    }
+    const sessionOnly = encryptedToken === null;
+
     const next: ListmonkConnectionProfile = {
       serverUrl,
       serverOrigin,
@@ -520,31 +738,28 @@ export class ListmonkConnectionStore {
           ? input.rootUrl.trim().slice(0, 512)
           : null,
       connectedAt: input.connectedAt ?? new Date().toISOString(),
+      sessionOnly,
     };
 
     this.profile = next;
+    this.reconnectHint = null;
     await this.allowlist.syncOrigins([serverOrigin]);
 
     if (this.storageFilePath) {
-      const dir = path.dirname(this.storageFilePath);
-      await mkdir(dir, { mode: 0o700, recursive: true });
-      const encrypted = this.cipher?.isAvailable() ? this.cipher.encrypt(apiToken) : null;
-      const diskPayload = {
+      // Never write apiToken in plaintext to disk. When OS encryption is unavailable,
+      // persist only non-sensitive server metadata (overwriting any stale plaintext token)
+      // and keep the credential strictly in memory for the current session.
+      await this.writeDiskPayload({
         serverUrl: next.serverUrl,
         serverLabel: next.serverLabel,
         username: next.username,
         authMode: next.authMode,
-        ...(encrypted ? { apiTokenEncrypted: encrypted } : { apiToken: next.apiToken }),
+        ...(encryptedToken ? { apiTokenEncrypted: encryptedToken } : {}),
         serverVersion: next.serverVersion,
         fromEmail: next.fromEmail,
         rootUrl: next.rootUrl,
         connectedAt: next.connectedAt,
-      };
-      await writeFile(
-        this.storageFilePath,
-        `${JSON.stringify(diskPayload, null, 2)}\n`,
-        { encoding: 'utf8', mode: 0o600 },
-      );
+      });
     }
 
     return next;
@@ -552,6 +767,7 @@ export class ListmonkConnectionStore {
 
   async clear(): Promise<void> {
     this.profile = null;
+    this.reconnectHint = null;
     await this.allowlist.clear();
     if (this.storageFilePath) {
       await rm(this.storageFilePath, { force: true });
@@ -639,17 +855,19 @@ export function parseListmonkProxyRequestUrl(requestUrl: URL): ParsedListmonkPro
 
   const targetOrigin = validateListmonkServerOrigin(candidateBase.origin);
   const restSegments = segments.slice(2);
-  const restPath = restSegments.length > 0 ? `/${restSegments.join('/')}` : '/';
+  const rawRestPath = restSegments.length > 0 ? `/${restSegments.join('/')}` : '/';
+  const canonicalPathSegments = parseCanonicalPathSegments(rawRestPath);
+  const canonicalPathname = buildCanonicalPathname(canonicalPathSegments);
 
   const targetUrl = new URL(targetOrigin);
-  targetUrl.pathname = restPath;
+  targetUrl.pathname = canonicalPathname;
   targetUrl.search = requestUrl.search;
 
   if (targetUrl.origin !== targetOrigin) {
     throw new ListmonkProxyValidationError('Resolved target URL escaped target origin.');
   }
 
-  return { targetOrigin, targetUrl };
+  return { targetOrigin, targetUrl, canonicalPathSegments, canonicalPathname };
 }
 
 /**
@@ -661,20 +879,52 @@ export function enforceListmonkSafetyPolicy(
   method: string,
   pathname: string,
   bufferedBody?: ArrayBuffer,
+  configuredBasePathname = '/',
 ): Response | null {
   const normalizedMethod = method.toUpperCase();
+
+  let segments: readonly string[];
+  let baseSegments: readonly string[];
+  try {
+    segments = parseCanonicalPathSegments(pathname);
+    baseSegments = parseCanonicalPathSegments(configuredBasePathname);
+  } catch (error) {
+    const status = error instanceof ListmonkProxyValidationError ? error.statusCode : 400;
+    const message = error instanceof Error ? error.message : 'Invalid listmonk target path.';
+    return Response.json({ error: message }, { status });
+  }
+
   if (normalizedMethod === 'GET' || normalizedMethod === 'HEAD') {
     return null;
   }
 
-  const normalizedPath = pathname.replace(/\/+/gu, '/');
-  const isApiRoute = /(?:^|\/)api(?:\/|$)/iu.test(normalizedPath);
-  if (!isApiRoute) {
-    return null;
+  const matchesBasePath =
+    segments.length >= baseSegments.length
+    && baseSegments.every((seg, idx) => segments[idx] === seg);
+
+  if (!matchesBasePath) {
+    return Response.json(
+      {
+        error:
+          'listmonk Companion only permits draft campaign creation and updates under your configured listmonk server path.',
+      },
+      { status: 403 },
+    );
   }
 
+  const relativeSegments = segments.slice(baseSegments.length);
+  const seg0Lower = relativeSegments[0]?.toLowerCase() ?? '';
+  const seg1Lower = relativeSegments[1]?.toLowerCase() ?? '';
+  const seg2 = relativeSegments[2] ?? '';
+  const seg3Lower = relativeSegments[3]?.toLowerCase() ?? '';
+
   // 1. Strictly block campaign status / mass dispatch endpoints (/api/campaigns/{id}/status)
-  if (/(?:^|\/)api\/campaigns\/[^/]+\/status(?:\/|$)/iu.test(normalizedPath)) {
+  if (
+    seg0Lower === 'api'
+    && seg1Lower === 'campaigns'
+    && relativeSegments.length >= 4
+    && seg3Lower === 'status'
+  ) {
     return Response.json(
       {
         error:
@@ -686,8 +936,11 @@ export function enforceListmonkSafetyPolicy(
 
   // 2. Strictly block test-send and transactional email endpoints
   if (
-    /(?:^|\/)api\/campaigns\/[^/]+\/test(?:\/|$)/iu.test(normalizedPath)
-    || /(?:^|\/)api\/tx(?:\/|$)/iu.test(normalizedPath)
+    (seg0Lower === 'api'
+      && seg1Lower === 'campaigns'
+      && relativeSegments.length >= 4
+      && seg3Lower === 'test')
+    || (seg0Lower === 'api' && seg1Lower === 'tx')
   ) {
     return Response.json(
       {
@@ -698,23 +951,31 @@ export function enforceListmonkSafetyPolicy(
     );
   }
 
-  // 3. Permit ONLY POST /api/campaigns and PUT /api/campaigns/{id} for draft creation/editing
+  // 3. Fail closed for ALL non-GET/non-HEAD requests unless strictly matching
+  //    POST <base>/api/campaigns or PUT <base>/api/campaigns/<digits>
   const isCreateDraft =
-    normalizedMethod === 'POST' && /(?:^|\/)api\/campaigns\/?$/iu.test(normalizedPath);
+    normalizedMethod === 'POST'
+    && relativeSegments.length === 2
+    && relativeSegments[0] === 'api'
+    && relativeSegments[1] === 'campaigns';
   const isUpdateDraft =
-    normalizedMethod === 'PUT' && /(?:^|\/)api\/campaigns\/\d+\/?$/iu.test(normalizedPath);
+    normalizedMethod === 'PUT'
+    && relativeSegments.length === 3
+    && relativeSegments[0] === 'api'
+    && relativeSegments[1] === 'campaigns'
+    && /^\d+$/u.test(seg2);
 
   if (!isCreateDraft && !isUpdateDraft) {
     return Response.json(
       {
         error:
-          'listmonk Companion is strictly read and draft-campaign management only. Mutating subscribers, lists, templates, or deleting campaigns must be done in your listmonk admin UI.',
+          'listmonk Companion is strictly read and draft-campaign management only. Mutating subscribers, lists, templates, non-API routes, or deleting campaigns must be done in your listmonk admin UI.',
       },
       { status: 403 },
     );
   }
 
-  // 4. Inspect campaign draft payload to ensure no non-draft status or send_at scheduling
+  // 4. Inspect campaign draft payload (case-insensitive keys to match Go encoding/json)
   if (!bufferedBody || bufferedBody.byteLength === 0) {
     return Response.json(
       { error: 'Campaign draft request requires a JSON payload.' },
@@ -741,26 +1002,57 @@ export function enforceListmonkSafetyPolicy(
   }
 
   const record = parsedBody as Record<string, unknown>;
-  if (record.status !== undefined && record.status !== null && record.status !== '') {
-    if (typeof record.status !== 'string' || record.status.trim().toLowerCase() !== 'draft') {
+  for (const [key, value] of Object.entries(record)) {
+    if (/[^\x20-\x7e]/.test(key)) {
       return Response.json(
-        {
-          error:
-            'listmonk Companion only permits draft campaign creation and updates; non-draft status is forbidden.',
-        },
-        { status: 403 },
+        { error: 'Campaign draft payload field names must be printable ASCII.' },
+        { status: 400 },
       );
     }
-  }
-
-  if (record.send_at !== undefined && record.send_at !== null && record.send_at !== '') {
-    return Response.json(
-      {
-        error:
-          'Scheduling campaigns via send_at is forbidden in listmonk Companion; schedule sends inside your listmonk admin UI.',
-      },
-      { status: 403 },
-    );
+    const lowerKey = key.toLowerCase();
+    if (lowerKey === 'status') {
+      if (value !== undefined && value !== null && value !== '') {
+        if (typeof value !== 'string' || value.trim().toLowerCase() !== 'draft') {
+          return Response.json(
+            {
+              error:
+                'listmonk Companion only permits draft campaign creation and updates; non-draft status is forbidden.',
+            },
+            { status: 403 },
+          );
+        }
+      }
+    } else if (lowerKey === 'send_at') {
+      if (value !== undefined && value !== null && value !== '') {
+        return Response.json(
+          {
+            error:
+              'Scheduling campaigns via send_at is forbidden in listmonk Companion; schedule sends inside your listmonk admin UI.',
+          },
+          { status: 403 },
+        );
+      }
+    } else if (lowerKey === 'type') {
+      if (value !== undefined && value !== 'regular') {
+        return Response.json(
+          {
+            error:
+              'listmonk Companion only permits regular newsletter campaign drafts (type must be "regular").',
+          },
+          { status: 403 },
+        );
+      }
+    } else if (lowerKey === 'messenger') {
+      if (value !== undefined && value !== 'email') {
+        return Response.json(
+          {
+            error:
+              'listmonk Companion only permits email newsletter campaign drafts (messenger must be "email").',
+          },
+          { status: 403 },
+        );
+      }
+    }
   }
 
   return null;
@@ -808,16 +1100,25 @@ export async function handleListmonkProxyRequest(
     );
   }
 
-  const hasBody = method !== 'GET' && method !== 'HEAD';
-  const bufferedBody = hasBody && request.body ? await request.arrayBuffer() : undefined;
+  const activeHeaders = options.getActiveAuthHeaders?.(parsedTarget.targetOrigin) ?? null;
+  if (!activeHeaders) {
+    return Response.json(
+      {
+        error:
+          'No active listmonk server credentials are available for this origin. Connect to your listmonk server first.',
+      },
+      { status: 401 },
+    );
+  }
 
-  const safetyViolation = enforceListmonkSafetyPolicy(
-    method,
-    parsedTarget.targetUrl.pathname,
-    bufferedBody,
-  );
-  if (safetyViolation) {
-    return safetyViolation;
+  const configuredBasePathname = options.getActiveServerBasePath
+    ? options.getActiveServerBasePath(parsedTarget.targetOrigin)
+    : '/';
+  if (configuredBasePathname === null) {
+    return Response.json(
+      { error: 'Target listmonk server origin does not match the active server configuration.' },
+      { status: 403 },
+    );
   }
 
   const forwardedHeaders = new Headers();
@@ -828,15 +1129,37 @@ export async function handleListmonkProxyRequest(
     }
   }
 
-  if (!forwardedHeaders.has('authorization') && options.getActiveAuthHeaders) {
-    const activeHeaders = options.getActiveAuthHeaders(parsedTarget.targetOrigin);
-    if (activeHeaders) {
-      for (const [key, value] of Object.entries(activeHeaders)) {
-        if (value && !hasControlChars(value)) {
-          forwardedHeaders.set(key, value);
-        }
+  let injectedAuthHeader = false;
+  for (const [key, value] of Object.entries(activeHeaders)) {
+    const trimmed = typeof value === 'string' ? value.trim() : '';
+    if (trimmed && !hasControlChars(trimmed)) {
+      forwardedHeaders.set(key, trimmed);
+      if (key.toLowerCase() === 'authorization') {
+        injectedAuthHeader = true;
       }
     }
+  }
+  if (!injectedAuthHeader) {
+    return Response.json(
+      {
+        error:
+          'Active listmonk server credentials are missing or invalid. Reconnect to your listmonk server.',
+      },
+      { status: 401 },
+    );
+  }
+
+  const hasBody = method !== 'GET' && method !== 'HEAD';
+  const bufferedBody = hasBody && request.body ? await request.arrayBuffer() : undefined;
+
+  const safetyViolation = enforceListmonkSafetyPolicy(
+    method,
+    parsedTarget.canonicalPathname,
+    bufferedBody,
+    configuredBasePathname,
+  );
+  if (safetyViolation) {
+    return safetyViolation;
   }
 
   const signals: AbortSignal[] = [request.signal];
@@ -883,6 +1206,8 @@ export async function handleListmonkProxyRequest(
       try {
         nextUrl = new URL(locationHeader, currentUrl);
         validateListmonkServerOrigin(nextUrl.origin);
+        const canonicalNextSegments = parseCanonicalPathSegments(nextUrl.pathname);
+        nextUrl.pathname = buildCanonicalPathname(canonicalNextSegments);
       } catch (error) {
         const status = error instanceof ListmonkProxyValidationError ? error.statusCode : 403;
         return Response.json(
@@ -919,10 +1244,13 @@ export async function handleListmonkProxyRequest(
         }
       }
 
+      const redirectBasePathname =
+        nextUrl.origin === parsedTarget.targetOrigin ? configuredBasePathname : '/';
       const redirectSafetyViolation = enforceListmonkSafetyPolicy(
         currentMethod,
         nextUrl.pathname,
         currentBody,
+        redirectBasePathname,
       );
       if (redirectSafetyViolation) {
         return redirectSafetyViolation;
@@ -990,12 +1318,15 @@ export async function verifyListmonkServerConnection(options: {
   const authHeader = buildListmonkAuthHeader(username, apiToken, authMode);
 
   const allowlist = new ListmonkServerOriginAllowlist(null, [serverOrigin]);
+  const serverBasePathname = new URL(serverUrl).pathname;
   const proxyBase = encodeListmonkProxyBaseUrl(serverUrl, INTERNAL_LISTMONK_COMPANION_ORIGIN);
   const proxyOptions: ListmonkProxyHandlerOptions = {
     allowlist,
     fetchImpl: options.fetchImpl,
     getActiveAuthHeaders: (origin) =>
       origin === serverOrigin ? { authorization: authHeader } : null,
+    getActiveServerBasePath: (origin) =>
+      origin === serverOrigin ? serverBasePathname : null,
     rendererOrigin: INTERNAL_LISTMONK_COMPANION_ORIGIN,
     timeoutMs: options.timeoutMs ?? 15_000,
   };

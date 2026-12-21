@@ -137,7 +137,8 @@ void app.whenReady().then(async () => {
     allowlist,
     electronSafeStorageCipher,
   );
-  await connectionStore.load();
+  const loadedConnection = await connectionStore.load();
+  await allowlist.syncOrigins(loadedConnection ? [loadedConnection.serverOrigin] : []);
 
   registerNimiElectronAppBridge({
     allowedRendererUrls,
@@ -188,6 +189,11 @@ void app.whenReady().then(async () => {
       ...pub,
       proxyBaseUrl: encodeListmonkProxyBaseUrl(pub.serverUrl, renderer.origin),
     };
+  });
+
+  ipcMain.handle('listmonk:get-reconnect-hint', async (event) => {
+    assertAllowedIpcSender(event);
+    return connectionStore?.getReconnectHint() ?? null;
   });
 
   ipcMain.handle(
@@ -287,6 +293,8 @@ void app.whenReady().then(async () => {
       return handleListmonkProxyRequest(request, {
         allowlist,
         getActiveAuthHeaders: (origin) => connectionStore?.getAuthHeadersForOrigin(origin) ?? null,
+        getActiveServerBasePath: (origin) =>
+          connectionStore?.getBasePathnameForOrigin(origin) ?? null,
         rendererOrigin: renderer.origin,
       });
     }

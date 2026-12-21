@@ -6,7 +6,7 @@ Real **listmonk Newsletter & Mailing-List Companion** (`native` Electron carrier
 
 - **Real listmonk REST API Companion**: Connect via Server URL + API Username + API Token (`GET /api/health` & `GET /api/config`), inspect live Campaigns (`GET /api/campaigns`, `GET /api/campaigns/{id}`), create & update real `draft` newsletter campaigns (`POST /api/campaigns`, `PUT /api/campaigns/{id}`), inspect Mailing Lists with live aggregate counts (`GET /api/lists`), browse Templates (`GET /api/templates`) and instance stats (`GET /api/dashboard/counts`), and view paginated read-only Subscriber summaries (`GET /api/subscribers`).
 - **Draft-Only Safety Posture & Scoped Main-Process Proxy Security**:
-  - Persists credentials inside `userData/listmonk-companion/` using Electron `safeStorage` encryption when available (never exposed raw to renderer).
+  - Persists credentials inside `userData/listmonk-companion/` strictly using Electron `safeStorage` encryption (never written to disk in plaintext; falls back to in-memory session-only mode when OS encryption is unavailable, and never exposes tokens to the renderer).
   - Strictly restricts traffic to the user-configured listmonk server origin, blocking cloud metadata/link-local hosts and unconfigured origins (`403`).
   - Blocks campaign dispatch/status transitions (`PUT /api/campaigns/{id}/status`), test/transactional sends (`/api/campaigns/{id}/test`, `/api/tx`), non-draft `status`/`send_at` payloads, and subscriber/list/template mutations (`403`) so mass email delivery always stays inside listmonk's own admin UI.
   - Fails closed (`403`, 0 bytes forwarded) on cross-origin redirects carrying a request body (`307`/`308`), and strips `Authorization`/`Cookie` headers on bodyless cross-origin redirects.

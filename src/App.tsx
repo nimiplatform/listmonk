@@ -17,6 +17,7 @@ import type {
   ListmonkCampaign,
   ListmonkDashboardCounts,
   ListmonkList,
+  ListmonkReconnectHint,
   ListmonkServerConfig,
   ListmonkSubscriber,
   ListmonkTemplate,
@@ -48,6 +49,8 @@ function createBlankDraft(defaultFromEmail: string, defaultListIds: readonly num
 export const App: React.FC = () => {
   const [booting, setBooting] = useState(true);
   const [session, setSession] = useState<ConnectedListmonkSession | null>(null);
+  const [reconnectHint, setReconnectHint] = useState<ListmonkReconnectHint | null>(null);
+  const [sessionOnlyBannerDismissed, setSessionOnlyBannerDismissed] = useState(false);
   const [switchingServer, setSwitchingServer] = useState(false);
   const [activeSection, setActiveSection] = useState<ActiveSection>('campaigns');
   const [copilotOpen, setCopilotOpen] = useState(false);
@@ -110,14 +113,20 @@ export const App: React.FC = () => {
       setBooting(false);
       return;
     }
-    void host
-      .getConnection()
-      .then((saved) => {
-        if (active && saved) {
+    void Promise.all([
+      host.getConnection(),
+      host.getReconnectHint ? host.getReconnectHint().catch(() => null) : Promise.resolve(null),
+    ])
+      .then(([saved, hint]) => {
+        if (!active) return;
+        if (saved) {
           setSession(saved);
+          setReconnectHint(null);
           setDraft((prev) =>
             prev.fromEmail ? prev : createBlankDraft(saved.fromEmail ?? ''),
           );
+        } else if (hint) {
+          setReconnectHint(hint);
         }
       })
       .catch(() => {
@@ -254,6 +263,8 @@ export const App: React.FC = () => {
     setCopilotOpen(false);
     setSwitchingServer(false);
     setSession(null);
+    setReconnectHint(null);
+    setSessionOnlyBannerDismissed(false);
     setServerConfig(null);
     setDashboardCounts(null);
     setLists([]);
@@ -395,11 +406,14 @@ export const App: React.FC = () => {
   if (!session || switchingServer) {
     return (
       <ConnectServerView
-        initialServerUrl={session?.serverUrl ?? ''}
-        initialUsername={session?.username ?? ''}
-        initialAuthMode={session?.authMode ?? 'token'}
+        initialServerUrl={session?.serverUrl ?? reconnectHint?.serverUrl ?? ''}
+        initialUsername={session?.username ?? reconnectHint?.username ?? ''}
+        initialAuthMode={session?.authMode ?? reconnectHint?.authMode ?? 'token'}
+        reconnectHint={!session ? reconnectHint : null}
         onConnected={(nextSession) => {
           setSession(nextSession);
+          setReconnectHint(null);
+          setSessionOnlyBannerDismissed(false);
           setSwitchingServer(false);
           setWorkspaceError(null);
           setDraft(createBlankDraft(nextSession.fromEmail ?? ''));
@@ -428,6 +442,27 @@ export const App: React.FC = () => {
       />
 
       <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
+        {session.sessionOnly && !sessionOnlyBannerDismissed && (
+          <div
+            role="status"
+            className="flex items-center justify-between gap-2 border-b border-amber-500/30 bg-[var(--lm-amber-bg)] px-6 py-2 text-xs text-[var(--lm-amber)]"
+          >
+            <span className="flex items-center gap-2">
+              <AlertCircle className="h-4 w-4 shrink-0" />
+              Session-only connection: OS credential encryption is unavailable, so your API token is
+              held in memory for this session only and was not saved to disk. You will need to
+              reconnect next time you launch listmonk.
+            </span>
+            <button
+              type="button"
+              onClick={() => setSessionOnlyBannerDismissed(true)}
+              className="shrink-0 underline"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
+
         {workspaceError && (
           <div
             role="alert"

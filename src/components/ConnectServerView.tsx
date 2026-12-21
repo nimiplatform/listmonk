@@ -12,6 +12,7 @@ import { getListmonkHostBridge } from '@/core/listmonk-api';
 import type {
   ConnectedListmonkSession,
   ListmonkAuthMode,
+  ListmonkReconnectHint,
   VerifiedListmonkTestResult,
 } from '@/core/listmonk-types';
 import { ListmonkBrand } from './ListmonkBrand';
@@ -20,14 +21,27 @@ interface ConnectServerViewProps {
   readonly initialServerUrl?: string;
   readonly initialUsername?: string;
   readonly initialAuthMode?: ListmonkAuthMode;
+  readonly reconnectHint?: ListmonkReconnectHint | null;
   readonly onConnected: (session: ConnectedListmonkSession) => void;
   readonly onCancelSwitch?: () => void;
+}
+
+function formatReconnectNotice(hint: ListmonkReconnectHint): string {
+  switch (hint.reason) {
+    case 'legacy-plaintext-purged':
+      return 'A previously stored unencrypted API token was removed for security. Re-enter your API token to reconnect.';
+    case 'encryption-unavailable':
+      return 'Your saved API token could not be decrypted because OS credential encryption is unavailable. Re-enter your API token to connect for this session.';
+    case 'session-only-reconnect':
+      return 'Your previous connection was session-only (API token was not saved to disk). Re-enter your API token to reconnect.';
+  }
 }
 
 export const ConnectServerView: React.FC<ConnectServerViewProps> = ({
   initialServerUrl = '',
   initialUsername = '',
   initialAuthMode = 'token',
+  reconnectHint = null,
   onConnected,
   onCancelSwitch,
 }) => {
@@ -123,6 +137,16 @@ export const ConnectServerView: React.FC<ConnectServerViewProps> = ({
         </div>
 
         <form onSubmit={handleConnect} className="mt-6 flex flex-col gap-4">
+          {reconnectHint && (
+            <div
+              role="status"
+              className="flex items-start gap-2.5 rounded-xl border border-amber-500/35 bg-[var(--lm-amber-bg)] px-3.5 py-2.5 text-xs text-[var(--lm-amber)]"
+            >
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+              <span>{formatReconnectNotice(reconnectHint)}</span>
+            </div>
+          )}
+
           <div>
             <label
               htmlFor="lm-server-url"
@@ -276,11 +300,12 @@ export const ConnectServerView: React.FC<ConnectServerViewProps> = ({
           <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-[var(--lm-primary)]" />
           <div className="leading-relaxed">
             <strong className="text-[var(--lm-fg)]">Draft-Only Safety Posture:</strong> Credentials
-            are stored locally under <code>userData/listmonk-companion/</code> (encrypted via OS{' '}
-            <code>safeStorage</code> when available) and injected solely by the single-origin
-            main-process proxy. Campaign dispatch (<code>/api/campaigns/&#123;id&#125;/status</code>)
-            and subscriber mutations are blocked here so live sends always stay in your listmonk
-            admin console.
+            are encrypted via OS <code>safeStorage</code> under{' '}
+            <code>userData/listmonk-companion/</code> and injected solely by the single-origin
+            main-process proxy. If OS encryption is unavailable, your API token stays in memory for
+            the current session only and is never written to disk in plaintext. Campaign dispatch (
+            <code>/api/campaigns/&#123;id&#125;/status</code>) and subscriber mutations are blocked
+            here so live sends always stay in your listmonk admin console.
           </div>
         </div>
       </div>
