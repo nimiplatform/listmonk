@@ -21,6 +21,8 @@ import {
 interface NewsletterCopilotDrawerProps {
   readonly open: boolean;
   readonly context: NewsletterEditorContext;
+  readonly resetNonce?: number;
+  readonly sessionEpochRef?: React.RefObject<number>;
   readonly onApplySubject: (subject: string) => void;
   readonly onInsertDraftBody: (body: string) => void;
   readonly onClose: () => void;
@@ -73,6 +75,8 @@ const MODE_META: Record<
 export const NewsletterCopilotDrawer: React.FC<NewsletterCopilotDrawerProps> = ({
   open,
   context,
+  resetNonce = 0,
+  sessionEpochRef,
   onApplySubject,
   onInsertDraftBody,
   onClose,
@@ -86,10 +90,12 @@ export const NewsletterCopilotDrawer: React.FC<NewsletterCopilotDrawerProps> = (
     null,
   );
   const abortRef = useRef<AbortController | null>(null);
+  const requestEpochRef = useRef(0);
   const outputRef = useRef<HTMLPreElement | null>(null);
 
   useEffect(() => {
     if (!open) {
+      requestEpochRef.current += 1;
       abortRef.current?.abort();
       abortRef.current = null;
       setRunning(false);
@@ -97,10 +103,29 @@ export const NewsletterCopilotDrawer: React.FC<NewsletterCopilotDrawerProps> = (
   }, [open]);
 
   useEffect(() => {
+    if (resetNonce === 0) return;
+    requestEpochRef.current += 1;
+    abortRef.current?.abort();
+    abortRef.current = null;
+    setRunning(false);
+    setOutput('');
+    setAppliedAction(null);
+    setNotice(null);
+  }, [resetNonce]);
+
+  useEffect(() => {
     if (outputRef.current) {
       outputRef.current.scrollTop = outputRef.current.scrollHeight;
     }
   }, [output]);
+
+  useEffect(() => {
+    return () => {
+      requestEpochRef.current += 1;
+      abortRef.current?.abort();
+      abortRef.current = null;
+    };
+  }, []);
 
   const subjectCandidates = useMemo(
     () => (mode === 'subject-ab' && output.trim() ? extractSubjectSuggestions(output) : []),
@@ -114,7 +139,7 @@ export const NewsletterCopilotDrawer: React.FC<NewsletterCopilotDrawerProps> = (
   const activeMeta = MODE_META[mode];
 
   const handleGenerate = async () => {
-    if (running) return;
+    if (running || abortRef.current) return;
     setNotice(null);
     setOutput('');
     setAppliedAction(null);
@@ -122,6 +147,12 @@ export const NewsletterCopilotDrawer: React.FC<NewsletterCopilotDrawerProps> = (
 
     const controller = new AbortController();
     abortRef.current = controller;
+    const capturedSessionEpoch = sessionEpochRef?.current ?? 0;
+    const capturedRequestEpoch = ++requestEpochRef.current;
+    const isStale = () =>
+      abortRef.current !== controller
+      || requestEpochRef.current !== capturedRequestEpoch
+      || (sessionEpochRef !== undefined && sessionEpochRef.current !== capturedSessionEpoch);
 
     try {
       const outcome = await runNewsletterCopilotStream({
@@ -130,9 +161,15 @@ export const NewsletterCopilotDrawer: React.FC<NewsletterCopilotDrawerProps> = (
         context,
         signal: controller.signal,
         onDelta: (_delta, accumulated) => {
-          setOutput(accumulated);
+          if (!isStale()) {
+            setOutput(accumulated);
+          }
         },
       });
+
+      if (isStale()) {
+        return;
+      }
 
       if (outcome.status === 'completed') {
         setOutput(outcome.text);
@@ -147,14 +184,19 @@ export const NewsletterCopilotDrawer: React.FC<NewsletterCopilotDrawerProps> = (
         setNotice({ text: outcome.message, isError: true });
       }
     } catch (error) {
+      if (isStale()) {
+        return;
+      }
       setNotice({
         text:
           error instanceof Error ? error.message : 'Newsletter Editor Copilot request failed.',
         isError: true,
       });
     } finally {
-      abortRef.current = null;
-      setRunning(false);
+      if (abortRef.current === controller) {
+        abortRef.current = null;
+        setRunning(false);
+      }
     }
   };
 

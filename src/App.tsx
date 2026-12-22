@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertCircle, Loader2 } from 'lucide-react';
 import {
   createDraftCampaign,
@@ -54,6 +54,8 @@ export const App: React.FC = () => {
   const [switchingServer, setSwitchingServer] = useState(false);
   const [activeSection, setActiveSection] = useState<ActiveSection>('campaigns');
   const [copilotOpen, setCopilotOpen] = useState(false);
+  const [nimiSessionResetNonce, setNimiSessionResetNonce] = useState(0);
+  const nimiSessionEpochRef = useRef(0);
 
   // Live server data
   const [serverConfig, setServerConfig] = useState<ListmonkServerConfig | null>(null);
@@ -88,8 +90,18 @@ export const App: React.FC = () => {
   const [saveError, setSaveError] = useState<string | null>(null);
   const [saveSuccess, setSaveSuccess] = useState<string | null>(null);
 
-  // Passive Nimi lifecycle subscription (never calls requireNimiRuntime on boot)
-  useEffect(() => attachPassiveNimiLifecycle(), []);
+  // Passive Nimi lifecycle subscription (never calls requireNimiRuntime on boot,
+  // clears only ephemeral Nimi Copilot output on sign-out/revoke/switch, keeps listmonk session & open draft intact)
+  useEffect(
+    () =>
+      attachPassiveNimiLifecycle({
+        onAccountSessionCleared: () => {
+          nimiSessionEpochRef.current += 1;
+          setNimiSessionResetNonce((prev) => prev + 1);
+        },
+      }),
+    [],
+  );
 
   // Keyboard shortcut Alt+L for on-demand Newsletter Editor Copilot
   useEffect(() => {
@@ -579,6 +591,8 @@ export const App: React.FC = () => {
       <NewsletterCopilotDrawer
         open={copilotOpen}
         context={copilotContext}
+        resetNonce={nimiSessionResetNonce}
+        sessionEpochRef={nimiSessionEpochRef}
         onApplySubject={(subject) => {
           setDraft((prev) => ({ ...prev, subject }));
           setActiveSection('draft-editor');

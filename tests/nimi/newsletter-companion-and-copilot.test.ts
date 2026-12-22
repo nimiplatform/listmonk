@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { NimiRequireRuntimeResult } from '@nimiplatform/app-shell';
+import type { NimiRequireRuntimeResult, NimiShellElement } from '@nimiplatform/app-shell';
 import type { NimiIntegrationProviderCall } from '@nimiplatform/sdk/app';
 import {
   buildNewsletterEditorMessages,
@@ -9,6 +9,10 @@ import {
   runNewsletterCopilotStream,
   type NewsletterEditorContext,
 } from '../../src/nimi/newsletter-editor-copilot';
+import {
+  attachPassiveNimiLifecycle,
+  registerActiveNimiOperation,
+} from '../../src/nimi/runtime';
 import {
   LISTMONK_NEWSLETTER_INTEGRATION_ID,
   ListmonkNewsletterCompanion,
@@ -487,5 +491,229 @@ describe('listmonk cross-app newsletter integration & AI Newsletter Editor Copil
     });
     expect(cancelled.status).toBe('cancelled');
     expect(cancelSpy).toHaveBeenCalled();
+  });
+
+  it('tracks Shell 0.28 snapshot/viewKey lifecycle independently from listmonk server credentials and aborts in-flight drafting turns on account switch', async () => {
+    const lmServer = await startTestListmonkServer();
+    cleanups.push(() => lmServer.close());
+
+    const allowlist = new ListmonkServerOriginAllowlist(null);
+    const store = new ListmonkConnectionStore(null, allowlist);
+    await store.save({
+      serverUrl: lmServer.origin,
+      serverLabel: 'newsletter.home.lan',
+      username: lmServer.validUsername,
+      apiToken: lmServer.validApiToken,
+      authMode: 'token',
+      serverVersion: 'v6.0.0',
+    });
+
+    const fakeShell = Object.assign(new EventTarget(), {
+      snapshot: { revoked: false, view: null },
+    }) as unknown as NimiShellElement;
+    const onAbortInFlightWork = vi.fn();
+    const onTransientDisconnect = vi.fn();
+    let sessionEpoch = 0;
+    const onAccountSessionCleared = vi.fn(() => {
+      sessionEpoch += 1;
+    });
+
+    const detach = attachPassiveNimiLifecycle({
+      shell: fakeShell,
+      onAbortInFlightWork,
+      onTransientDisconnect,
+      onAccountSessionCleared,
+    });
+    // view === null on mount must NOT be treated as revocation
+    expect(onAccountSessionCleared).not.toHaveBeenCalled();
+
+    const cancelOp1 = vi.fn();
+    const unregisterOp1 = registerActiveNimiOperation(cancelOp1);
+
+    // 1. Transient disconnect (retained: true) aborts AI op without clearing account state or listmonk credentials
+    fakeShell.dispatchEvent(
+      new CustomEvent('nimi:scope-change', {
+        detail: {
+          scope: null,
+          viewKey: 'view-account-a',
+          retained: true,
+          reason: 'transient-disconnect',
+        },
+      }),
+    );
+    expect(cancelOp1).toHaveBeenCalledTimes(1);
+    expect(onAbortInFlightWork).toHaveBeenCalledTimes(1);
+    expect(onTransientDisconnect).toHaveBeenCalledTimes(1);
+    expect(onAccountSessionCleared).not.toHaveBeenCalled();
+    expect(store.get()?.apiToken).toBe(lmServer.validApiToken);
+    expect(allowlist.isAllowed(lmServer.origin)).toBe(true);
+
+    // 2. Reconnect to SAME viewKey with a new ephemeral scope.viewKey preserves state
+    fakeShell.dispatchEvent(
+      new CustomEvent('nimi:scope-change', {
+        detail: {
+          scope: { viewKey: 'ephemeral-scope-2' },
+          viewKey: 'view-account-a',
+          retained: false,
+          reason: 'connected',
+        },
+      }),
+    );
+    expect(onAccountSessionCleared).not.toHaveBeenCalled();
+
+    // 3. Direct connected viewKey switch aborts in-flight Newsletter Copilot stream immediately and never auto-sends
+    const cancelSpy = vi.fn(async () => undefined);
+    let firstChunkDelivered!: () => void;
+    const firstChunkReady = new Promise<void>((resolve) => {
+      firstChunkDelivered = resolve;
+    });
+    let releaseSecondChunk!: () => void;
+    const secondChunkGate = new Promise<void>((resolve) => {
+      releaseSecondChunk = resolve;
+    });
+    const scopeController = new AbortController();
+    const capturedEpoch = sessionEpoch;
+    const deltas: string[] = [];
+
+    const draftPromise = runNewsletterCopilotStream({
+      mode: 'draft-issue',
+      prompt: 'Draft December release notes',
+      context: {
+        serverLabel: 'newsletter.home.lan',
+        lists: [],
+        recentCampaigns: [],
+      },
+      onDelta: (delta) => {
+        if (sessionEpoch === capturedEpoch) {
+          deltas.push(delta);
+        }
+      },
+      requireRuntimeFn: async () =>
+        ({
+          ok: true,
+          scope: {
+            signal: scopeController.signal,
+            client: {
+              ai: {
+                text: {
+                  streamTurn: async () => {
+                    async function* events() {
+                      yield { type: 'delta' as const, text: '# Draft Heading\n' };
+                      firstChunkDelivered();
+                      await secondChunkGate;
+                      yield { type: 'delta' as const, text: 'stale-after-switch' };
+                      yield { type: 'completed' as const, finishReason: 'stop' as const };
+                    }
+                    const iterator = events();
+                    return {
+                      cancel: cancelSpy,
+                      [Symbol.asyncIterator]: () => iterator,
+                    };
+                  },
+                },
+              },
+            },
+          },
+        }) as unknown as NimiRequireRuntimeResult,
+    });
+
+    await firstChunkReady;
+    fakeShell.dispatchEvent(
+      new CustomEvent('nimi:scope-change', {
+        detail: {
+          scope: { viewKey: 'ephemeral-scope-3' },
+          viewKey: 'view-account-b',
+          retained: false,
+          reason: 'connected',
+        },
+      }),
+    );
+    releaseSecondChunk();
+    const outcome = await draftPromise;
+    expect(outcome.status).toBe('cancelled');
+    expect(cancelSpy).toHaveBeenCalled();
+    expect(deltas).toEqual(['# Draft Heading\n']);
+    expect(onAccountSessionCleared).toHaveBeenCalledTimes(1);
+    expect(lmServer.getStatusDispatchHits()).toBe(0);
+    expect(store.get()?.apiToken).toBe(lmServer.validApiToken);
+
+    // 4. reason === 'session-changed' with non-null scope aborts & clears Nimi state
+    const cancelOp2 = vi.fn();
+    const unregisterOp2 = registerActiveNimiOperation(cancelOp2);
+    fakeShell.dispatchEvent(
+      new CustomEvent('nimi:scope-change', {
+        detail: {
+          scope: { viewKey: 'ephemeral-scope-4' },
+          viewKey: 'view-account-b',
+          retained: false,
+          reason: 'session-changed',
+        },
+      }),
+    );
+    expect(cancelOp2).toHaveBeenCalledTimes(1);
+    expect(onAccountSessionCleared).toHaveBeenCalledTimes(2);
+
+    // 5. Explicit signed-out & revoked clear Nimi state while preserving listmonk credentials
+    fakeShell.dispatchEvent(
+      new CustomEvent('nimi:scope-change', {
+        detail: { scope: null, viewKey: null, retained: false, reason: 'signed-out' },
+      }),
+    );
+    expect(onAccountSessionCleared).toHaveBeenCalledTimes(3);
+    fakeShell.dispatchEvent(new CustomEvent('nimi:revoked'));
+    expect(onAccountSessionCleared).toHaveBeenCalledTimes(4);
+    expect(store.get()?.apiToken).toBe(lmServer.validApiToken);
+    expect(allowlist.isAllowed(lmServer.origin)).toBe(true);
+    expect(lmServer.getStatusDispatchHits()).toBe(0);
+
+    unregisterOp2();
+    unregisterOp1();
+    detach();
+  });
+
+  it('handles late-mount snapshot.revoked and initial snapshot.view.viewKey without treating view === null as revocation', () => {
+    const revokedShell = Object.assign(new EventTarget(), {
+      snapshot: { revoked: true, view: null },
+    }) as unknown as NimiShellElement;
+    const onClearedRevoked = vi.fn();
+    const stopRevoked = attachPassiveNimiLifecycle({
+      shell: revokedShell,
+      onAccountSessionCleared: onClearedRevoked,
+    });
+    expect(onClearedRevoked).toHaveBeenCalledTimes(1);
+    stopRevoked();
+
+    const guestShell = Object.assign(new EventTarget(), {
+      snapshot: { revoked: false, view: null },
+    }) as unknown as NimiShellElement;
+    const onClearedGuest = vi.fn();
+    const stopGuest = attachPassiveNimiLifecycle({
+      shell: guestShell,
+      onAccountSessionCleared: onClearedGuest,
+    });
+    expect(onClearedGuest).not.toHaveBeenCalled();
+    stopGuest();
+
+    const mountedViewShell = Object.assign(new EventTarget(), {
+      snapshot: { revoked: false, view: { viewKey: 'view-initial-a', scope: null } },
+    }) as unknown as NimiShellElement;
+    const onClearedSwitch = vi.fn();
+    const stopMounted = attachPassiveNimiLifecycle({
+      shell: mountedViewShell,
+      onAccountSessionCleared: onClearedSwitch,
+    });
+    expect(onClearedSwitch).not.toHaveBeenCalled();
+    mountedViewShell.dispatchEvent(
+      new CustomEvent('nimi:scope-change', {
+        detail: {
+          scope: { viewKey: 'ephemeral-scope-9' },
+          viewKey: 'view-switched-b',
+          retained: false,
+          reason: 'connected',
+        },
+      }),
+    );
+    expect(onClearedSwitch).toHaveBeenCalledTimes(1);
+    stopMounted();
   });
 });
