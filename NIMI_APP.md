@@ -48,6 +48,6 @@ All operations fail closed when no listmonk server is connected or when inputs a
 
 ## Help & Upstream Project
 
-- listmonk Nimi Companion issues: https://github.com/nimiplatform/listmonk/issues
+- listmonk Nimi Companion issues: [Nimi Issues](https://github.com/nimiplatform/nimi/issues)
 - Upstream listmonk project (AGPL-3.0-or-later): https://github.com/knadh/listmonk
 - Official listmonk API documentation: https://listmonk.app/docs/apis/apis/

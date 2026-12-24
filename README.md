@@ -1,3 +1,9 @@
+> **Independent Nimi adaptation** of [knadh/listmonk](https://github.com/knadh/listmonk)
+>
+> Nimi maintains this unofficial fork. No upstream endorsement is implied. [Report issues with this version to Nimi](https://github.com/nimiplatform/nimi/issues).
+>
+> Upstream maintainers are welcome to take over the integration. We honor requests to remove it even when the license allows continued use. [Adaptation policy](https://github.com/nimiplatform/nimi/blob/main/OPEN_SOURCE_ADAPTATIONS.md) · [ecosystem@nimi.ai](mailto:ecosystem@nimi.ai)
+
 # listmonk — Real listmonk Newsletter & Mailing-List Companion (Nimi Native Desktop App)
 
 Real **listmonk Newsletter & Mailing-List Companion** (`native` Electron carrier) adapted for Nimi Desktop (AGPL-3.0-or-later License). Connects directly to your own self-hosted listmonk server (`http://` on LAN/loopback or `https://` remote) via the official listmonk REST API (`/api/*`, HTTP `token` / `Basic` authentication) through a scoped main-process proxy. No bundled Go/PostgreSQL/SMTP stack and zero fake/simulated subscriber or campaign data.
